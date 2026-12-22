@@ -178,3 +178,101 @@ func TestRollbackStepsOrder(t *testing.T) {
 		}
 	}
 }
+
+// PlanSuo5 builds an INBOUND HTTP tunnel through the webshell: the platform
+// connects to the target, so the target needs no egress and the plan needs no
+// platform callback address. Its options deliberately have no CallbackHost
+// field; this pins that so nobody "unifies" the two adapters and makes suo5
+// depend on ARTEX_CALLBACK_ADDR — which is exactly the setting a no-egress lab
+// cannot provide.
+func TestPlanSuo5NeedsNoCallbackHost(t *testing.T) {
+	p, err := PlanSuo5(&Suo5PlanOpts{
+		TaskID: 7, ViaSessionID: 3,
+		ShellURL:    "http://10.10.30.20/uploads/x.php",
+		SessionKind: "http_php",
+		VerifyAddr:  "10.10.30.20:80",
+		PortMin:     20000, PortMax: 20100, UsedPorts: map[int]bool{},
+		CanListen: func(int) bool { return true },
+		DataDir:   "/data/tunnels",
+	})
+	if err != nil {
+		t.Fatalf("PlanSuo5 should not need a callback address: %v", err)
+	}
+	if p.Adapter != AdapterSuo5 {
+		t.Fatalf("adapter = %q, want %q", p.Adapter, AdapterSuo5)
+	}
+	if p.PlatformAddr != "" {
+		t.Errorf("suo5 plan should carry no platform callback address, got %q", p.PlatformAddr)
+	}
+}
+
+// payload_dir / payload_url let tunnel_deploy place the suo5 payload somewhere
+// other than the session cwd when the cwd is not under the Web root (an SSTI
+// dynamic-route session has no webshell file, so "same directory as the
+// webshell" is meaningless and the derived URL 404s).
+func TestPlanSuo5ExplicitPayloadDirAndURL(t *testing.T) {
+	base := func() *Suo5PlanOpts {
+		return &Suo5PlanOpts{
+			TaskID: 7, ViaSessionID: 3,
+			ShellURL:    "http://20.2.87.158:25001/_xs2",
+			SessionKind: "http_phpcmd",
+			VerifyAddr:  "20.2.87.158:25001",
+			PortMin:     20000, PortMax: 20100, UsedPorts: map[int]bool{},
+			CanListen: func(int) bool { return true },
+			DataDir:   "/data/tunnels",
+		}
+	}
+	// 默认：目录留空（部署时按 pwd 推导），URL 按 ShellURL 同目录推导。
+	p, err := PlanSuo5(base())
+	if err != nil {
+		t.Fatalf("default: %v", err)
+	}
+	if p.PayloadDir != "" {
+		t.Errorf("default PayloadDir = %q, want empty", p.PayloadDir)
+	}
+	if want := "http://20.2.87.158:25001/" + p.PayloadName; p.PayloadURL != want {
+		t.Errorf("default PayloadURL = %q, want %q", p.PayloadURL, want)
+	}
+
+	// 显式目录 + URL：原样带上（目录去尾斜杠）。
+	o := base()
+	o.PayloadDir = "/app/static/uploads/"
+	o.PayloadURL = "http://20.2.87.158:25001/static/uploads/x.php"
+	p, err = PlanSuo5(o)
+	if err != nil {
+		t.Fatalf("explicit: %v", err)
+	}
+	if p.PayloadDir != "/app/static/uploads" {
+		t.Errorf("PayloadDir = %q, want /app/static/uploads", p.PayloadDir)
+	}
+	if p.PayloadURL != o.PayloadURL {
+		t.Errorf("PayloadURL = %q, want %q", p.PayloadURL, o.PayloadURL)
+	}
+	if p.ServerArgs[1] != o.PayloadURL { // Suo5Args: -t <url>
+		t.Errorf("suo5 -t should target the explicit URL, got %v", p.ServerArgs)
+	}
+
+	// 非法 URL 被拒绝，而不是带着坏参数起 CLI。
+	o = base()
+	o.PayloadURL = "not a url"
+	if _, err := PlanSuo5(o); err == nil {
+		t.Fatal("invalid payload_url should be rejected")
+	}
+}
+
+// parseRemoteDir guards a caller-supplied directory that gets inlined into a
+// remote shell command; it must be as strict as parsePwd is on pwd output.
+func TestParseRemoteDir(t *testing.T) {
+	ok := []string{"/app/static", "/var/www/html/uploads/", `C:\inetpub\wwwroot`, "  /srv/x  "}
+	for _, d := range ok {
+		if err := parseRemoteDir(d); err != nil {
+			t.Errorf("parseRemoteDir(%q) = %v, want nil", d, err)
+		}
+	}
+	bad := []string{"", "relative/dir", "/tmp/x;rm -rf /", "/tmp/$(id)", "/tmp/`id`", "/tmp/'", `/tmp/"`}
+	for _, d := range bad {
+		if err := parseRemoteDir(d); err == nil {
+			t.Errorf("parseRemoteDir(%q) = nil, want error", d)
+		}
+	}
+}

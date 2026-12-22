@@ -182,7 +182,10 @@ func (s *Server) tunnelProbeTool() actool.CoreTool {
 			}
 			host, err := callbackHost()
 			if err != nil {
-				return actool.Errorf(err.Error()), nil
+				// The probe tests whether the TARGET can reach the platform, so it
+				// is meaningless without a callback address. Point the caller at the
+				// adapter that needs no egress instead of leaving it stuck.
+				return actool.Errorf(err.Error() + "；若目标本就无法出网，跳过探测，直接 tunnel_deploy adapter=suo5"), nil
 			}
 			// 探测目标 = 常用回连口 443/80/53 + 隧道端口池采样（起始终端各 1 个）:
 			// 隧道实际要用的监听口必须被探测到，否则「常用口被过滤」会误判 TCP 出不去。
@@ -211,14 +214,19 @@ func (s *Server) tunnelDeployTool() actool.CoreTool {
 			"kind=socks 建反向 socks5（返回平台回环 socks_addr);kind=portfwd 建单端口转发（仅 chisel,target=host:port 必填）。" +
 			"流程：部署 → 隧道内决定性验证（经 socks 真实 CONNECT webshell 宿主），通才标 alive；任一失败逐层回滚。" +
 			"【隧道是长寿命受管资源】用完必须 tunnel_teardown 回收；不要用裸 Bash 自己起隧道进程（无台账，会被收割）。" +
+			"【suo5 落盘位置】默认把 payload 写到会话 cwd 并按 webshell 同目录 URL 访问。若会话不是真实 webshell 文件" +
+			"（如 SSTI 动态路由、进程内注册的命令路由）或 cwd 不在 Web 根下，默认会 404；此时用 session_exec 找到 Web 根" +
+			"目录（静态目录 / 模板目录 / 可路由位置），再传 payload_dir=<目标侧绝对目录> 与 payload_url=<该文件可访问的完整 URL>。" +
 			"portfwd 的 target host 会过 RoE 任务范围校验。",
 		Schema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"session_id": map[string]any{"type": "integer", "description": "立足点会话 id"},
-				"kind":       strParam("隧道类型：socks（反向 socks5) / portfwd（单端口转发，仅 chisel)，必填"),
-				"target":     strParam("portfwd 必填：经隧道访问的内网目标 host:port"),
-				"adapter":    strParam("适配器：auto（默认，probe 结论驱动） / chisel（目标能出网） / suo5（目标无出网，仅 socks)"),
+				"session_id":  map[string]any{"type": "integer", "description": "立足点会话 id"},
+				"kind":        strParam("隧道类型：socks（反向 socks5) / portfwd（单端口转发，仅 chisel)，必填"),
+				"target":      strParam("portfwd 必填：经隧道访问的内网目标 host:port"),
+				"adapter":     strParam("适配器：auto（默认，probe 结论驱动） / chisel（目标能出网） / suo5（目标无出网，仅 socks)"),
+				"payload_dir": strParam("仅 suo5 可选：payload 在目标侧的落盘目录（绝对路径）。会话 cwd 不在 Web 根下时用；不传则按会话 pwd"),
+				"payload_url": strParam("仅 suo5 可选：payload 写入后可访问的完整 URL（含协议）。与 payload_dir 配套；不传则按 webshell URL 同目录推导"),
 			},
 			"required": []any{"session_id", "kind"},
 		},
@@ -226,17 +234,15 @@ func (s *Server) tunnelDeployTool() actool.CoreTool {
 		Permissions: sessionPerm,
 		Run: func(ctx context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
 			var a struct {
-				SessionID int64  `json:"session_id"`
-				Kind      string `json:"kind"`
-				Target    string `json:"target"`
-				Adapter   string `json:"adapter"`
+				SessionID  int64  `json:"session_id"`
+				Kind       string `json:"kind"`
+				Target     string `json:"target"`
+				Adapter    string `json:"adapter"`
+				PayloadDir string `json:"payload_dir"`
+				PayloadURL string `json:"payload_url"`
 			}
 			_ = json.Unmarshal(in, &a)
 			sess, err := s.lookupSession(a.SessionID)
-			if err != nil {
-				return actool.Errorf(err.Error()), nil
-			}
-			cbHost, err := callbackHost()
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -252,6 +258,29 @@ func (s *Server) tunnelDeployTool() actool.CoreTool {
 			}
 			if adapter == tunnel.AdapterSuo5 && kind != tunnel.KindSocks {
 				return actool.Errorf("suo5 适配器只支持 kind=socks（无出网场景的 HTTP socks 隧道）;portfwd 请用 chisel"), nil
+			}
+			// The platform callback address (ARTEX_CALLBACK_ADDR) is only needed by
+			// the adapters where the TARGET connects back to the platform: chisel
+			// (reverse tunnel) and the auto-mode probe (which tests whether the
+			// target can reach the platform). suo5 is an inbound HTTP tunnel through
+			// the webshell and works with zero egress, so it must not be blocked by
+			// a missing callback address — that is exactly the situation it exists for.
+			cbHost := ""
+			needCallback := adapter == tunnel.AdapterChisel || adapter == "auto"
+			if needCallback {
+				cbHost, err = callbackHost()
+				if err != nil {
+					if adapter == "auto" && kind == tunnel.KindSocks {
+						// Auto + socks: no callback address means we cannot run the
+						// egress probe, and the only adapter that could be chosen
+						// without it is suo5. Fall through to suo5 rather than fail.
+						adapter = tunnel.AdapterSuo5
+						log.Printf("[tunnel] auto 选型：未配置平台回连地址，无法探测出网 → 直接 adapter=suo5")
+						needCallback = false
+					} else {
+						return actool.Errorf(err.Error()), nil
+					}
+				}
 			}
 			if adapter == "auto" {
 				// probe 结论驱动：portfwd 只能 chisel;socks 现场跑 probe,
@@ -298,6 +327,8 @@ func (s *Server) tunnelDeployTool() actool.CoreTool {
 					ShellURL:     shellURL,
 					SessionKind:  sess.Kind(),
 					VerifyAddr:   s.sessionVerifyAddr(ctx, a.SessionID),
+					PayloadDir:   strings.TrimSpace(a.PayloadDir),
+					PayloadURL:   strings.TrimSpace(a.PayloadURL),
 					PortMin:      opts.PortMin,
 					PortMax:      opts.PortMax,
 					UsedPorts:    opts.UsedPorts,
@@ -476,4 +507,20 @@ func (s *Server) seedTunnelTools() {
 			log.Printf("[tools] seed %s 失败： %v", t.Name(), err)
 		}
 	}
+	// tunnel_deploy 新增 payload_dir / payload_url（suo5 在会话 cwd 不在 Web 根下的靶场
+	// 会 404）。SeedTool 首插入 only，旧库里 worker 经 ToolResolve 看到的仍是旧 schema，
+	// 永远不知道有这两个参数。一次性刷成代码默认（只刷这四个隧道工具，保留绑定/启用态）。
+	// 以后隧道工具 schema 再变就 bump 这个 flag。
+	const flag = "tunnel_tool_schema_refresh_v2_payload_dir"
+	if v, _, _ := s.m.PG().GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.PG().SetSetting(flag, "true") }()
+	for _, t := range s.tunnelTools() {
+		schema, _ := json.Marshal(t.InputSchema())
+		if err := s.m.PG().RefreshToolDefaults(t.Name(), t.Description(), schema); err != nil {
+			log.Printf("[tools] refresh %s schema failed: %v", t.Name(), err)
+		}
+	}
+	log.Printf("[tools] 已刷新隧道工具 schema 到代码默认（tunnel_deploy 加 payload_dir/payload_url，一次性）")
 }

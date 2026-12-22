@@ -47,8 +47,11 @@ type Plan struct {
 	// suo5 适配器字段（omitempty，向后兼容既有 chisel deploy_params):
 	PayloadFile string `json:"payload_file,omitempty"` // 平台侧 payloads 目录里的文件名（suo5.php 等）
 	PayloadName string `json:"payload_name,omitempty"` // 目标侧随机文件名
-	PayloadPath string `json:"payload_path,omitempty"` // 目标侧完整落盘路径（webshell 同目录）
-	PayloadURL  string `json:"payload_url,omitempty"`  // suo5 -t 的目标 URL
+	PayloadPath string `json:"payload_path,omitempty"` // 目标侧完整落盘路径（默认 webshell 同目录，或 PayloadDir）
+	// PayloadDir 是调用方显式指定的目标侧落盘目录（tunnel_deploy payload_dir）。非空时
+	// 不再经会话 pwd 推导——用于会话 cwd 不在 Web 根下的靶场（如 SSTI 动态路由会话）。
+	PayloadDir string `json:"payload_dir,omitempty"`
+	PayloadURL string `json:"payload_url,omitempty"` // suo5 -t 的目标 URL
 }
 
 // PlanOpts 是计划生成输入。端口分配所需的占用集合与绑定检查由调用方注入，
