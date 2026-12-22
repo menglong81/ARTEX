@@ -59,6 +59,7 @@ type G6NodeDatum = {
   hasSession: boolean;
   alive: number;
   isCallback: boolean;
+  isCluster: boolean;
   size: number;
 };
 type G6EdgeDatum = { source: string; target: string; state: string };
@@ -66,19 +67,118 @@ type G6EdgeDatum = { source: string; target: string; state: string };
 const nd = (d: unknown) => d as G6NodeDatum;
 const ed = (d: unknown) => d as G6EdgeDatum;
 
-function toG6(data: IntranetTopology): { nodes: G6NodeDatum[]; edges: G6EdgeDatum[] } {
+// 超过这个主机数就按网段收起。力导向布局对上千节点是平方级的，打开页面会卡住。
+const CLUSTER_AFTER = 48;
+// 网格布局的节点上限。再多时力导向和逐节点标签都会把主线程占满。
+const GRID_AFTER = 80;
+const HOSTS_PER_EXPAND = 40;
+
+function hostDatum(n: IntranetTopology["nodes"][number]): G6NodeDatum {
   return {
-    nodes: (data.nodes ?? []).map((n) => ({
-      id: n.id,
-      lbl: n.alive_sessions > 0 ? `${n.ip} (${n.alive_sessions})` : n.ip || n.id,
-      segment: n.segment,
-      hasSession: n.has_session,
-      alive: n.alive_sessions,
-      isCallback: n.is_callback,
-      size: n.is_callback ? 34 : 26,
-    })),
-    edges: (data.edges ?? []).map((e) => ({ source: e.from, target: e.to, state: e.state })),
+    id: n.id,
+    lbl: n.alive_sessions > 0 ? `${n.ip} (${n.alive_sessions})` : n.ip || n.id,
+    segment: n.segment,
+    hasSession: n.has_session,
+    alive: n.alive_sessions,
+    isCallback: n.is_callback,
+    isCluster: false,
+    size: n.is_callback ? 34 : 26,
   };
+}
+
+function segmentKey(segment: string): string {
+  return segment || "未分段";
+}
+
+// 主机少时原样展开。主机多时：有会话、回连点和隧道端点始终画出，其余按网段收成一个节点。
+// expanded 记录每个网段已经展开的主机数；点网段节点展开，点「其余」继续加。
+function toG6(
+  data: IntranetTopology,
+  expanded: Record<string, number>,
+): { nodes: G6NodeDatum[]; edges: G6EdgeDatum[] } {
+  const hosts = data.nodes ?? [];
+  const edges = data.edges ?? [];
+  if (hosts.length <= CLUSTER_AFTER) {
+    return {
+      nodes: hosts.map(hostDatum),
+      edges: edges.map((e) => ({ source: e.from, target: e.to, state: e.state })),
+    };
+  }
+
+  const pinned = new Set<string>();
+  for (const n of hosts) {
+    if (n.has_session || n.is_callback || n.id === "platform") pinned.add(n.id);
+  }
+  for (const e of edges) {
+    pinned.add(e.from);
+    pinned.add(e.to);
+  }
+
+  const nodes: G6NodeDatum[] = [];
+  const hostToVisible = new Map<string, string>();
+  const grouped = new Map<string, IntranetTopology["nodes"]>();
+  for (const n of hosts) {
+    if (pinned.has(n.id)) {
+      nodes.push(hostDatum(n));
+      hostToVisible.set(n.id, n.id);
+      continue;
+    }
+    const key = segmentKey(n.segment);
+    const list = grouped.get(key) ?? [];
+    list.push(n);
+    grouped.set(key, list);
+  }
+
+  for (const [segment, list] of grouped) {
+    const shown = expanded[segment] ?? 0;
+    if (shown <= 0) {
+      const id = `cluster:${segment}`;
+      nodes.push({
+        id,
+        lbl: `${segment} · ${list.length}`,
+        segment,
+        hasSession: false,
+        alive: 0,
+        isCallback: false,
+        isCluster: true,
+        size: 36,
+      });
+      for (const n of list) hostToVisible.set(n.id, id);
+      continue;
+    }
+    const visible = list.slice(0, shown);
+    for (const n of visible) {
+      nodes.push(hostDatum(n));
+      hostToVisible.set(n.id, n.id);
+    }
+    const rest = list.length - visible.length;
+    if (rest > 0) {
+      const id = `more:${segment}`;
+      nodes.push({
+        id,
+        lbl: `其余 ${rest} 台`,
+        segment,
+        hasSession: false,
+        alive: 0,
+        isCallback: false,
+        isCluster: true,
+        size: 30,
+      });
+    }
+  }
+
+  const seen = new Set<string>();
+  const outEdges: G6EdgeDatum[] = [];
+  for (const e of edges) {
+    const source = hostToVisible.get(e.from) ?? e.from;
+    const target = hostToVisible.get(e.to) ?? e.to;
+    if (source === target) continue;
+    const key = `${source}>${target}:${e.state}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    outEdges.push({ source, target, state: e.state });
+  }
+  return { nodes, edges: outEdges };
 }
 
 function TopologyLegend({
@@ -141,7 +241,7 @@ function TopologyLegend({
         </span>
       </div>
       <p className="text-muted-foreground/80 border-border/60 border-t pt-2 leading-relaxed">
-        力导向布局，可拖拽节点、滚轮缩放；点击主机节点可在下方「会话」页签中过滤该主机的会话。
+        主机较多时按网段收起，点击网段节点展开。可拖拽、滚轮缩放；点击主机可在下方「会话」页签中过滤该主机。
       </p>
     </div>
   );
@@ -166,9 +266,15 @@ export function TopologyGraph({
   const gDataRef = React.useRef<{ nodes: G6NodeDatum[]; edges: G6EdgeDatum[] }>({ nodes: [], edges: [] });
   const onSelectHostRef = React.useRef(onSelectHost);
   onSelectHostRef.current = onSelectHost;
+  const [expanded, setExpanded] = React.useState<Record<string, number>>({});
+  const setExpandedRef = React.useRef(setExpanded);
+  setExpandedRef.current = setExpanded;
   // 建图回调（闭包）里读最新 segments 顺序解析网段色，保证图与图例同色。
   const segmentsRef = React.useRef<IntranetSegment[]>([]);
   segmentsRef.current = data?.segments ?? [];
+
+  const view = React.useMemo(() => (data ? toG6(data, expanded) : { nodes: [], edges: [] }), [data, expanded]);
+  const layoutMode = view.nodes.length > GRID_AFTER ? "grid" : "force";
 
   // 结构签名：节点/边集合或其关键状态变化时才重灌数据重跑布局，避免轮询期无谓抖动。
   const sig = React.useMemo(() => {
@@ -181,10 +287,14 @@ export function TopologyGraph({
       .map((e) => `${e.from}>${e.to}:${e.state}`)
       .sort()
       .join(",");
-    return `${ns}|${es}`;
-  }, [data]);
+    const ex = Object.entries(expanded)
+      .map(([k, v]) => `${k}=${v}`)
+      .sort()
+      .join(",");
+    return `${ns}|${es}|${ex}`;
+  }, [data, expanded]);
 
-  gDataRef.current = data ? toG6(data) : { nodes: [], edges: [] };
+  gDataRef.current = view;
 
   const applyData = React.useCallback(() => {
     const graph = graphRef.current;
@@ -214,6 +324,7 @@ export function TopologyGraph({
             size: (d: unknown) => nd(d).size,
             fill: (d: unknown) => {
               const n = nd(d);
+              if (n.isCluster) return segmentColor(segmentsRef.current, n.segment);
               return n.isCallback ? "#475569" : segmentColor(segmentsRef.current, n.segment);
             },
             stroke: (d: unknown) => (nd(d).hasSession ? "#059669" : "rgba(255,255,255,0.85)"),
@@ -239,17 +350,38 @@ export function TopologyGraph({
             endArrow: false,
           },
         },
-        layout: {
-          type: "d3-force",
-          collide: { radius: (d: unknown) => nd(d).size + 10 },
-          link: { distance: 110 },
-          manyBody: { strength: (d: unknown) => (nd(d).isCallback ? -320 : -160) },
-        },
-        behaviors: ["drag-element-force", "drag-canvas", "zoom-canvas"],
+        layout:
+          layoutMode === "grid"
+            ? { type: "grid", preventOverlap: true }
+            : {
+                type: "d3-force",
+                animation: false,
+                collide: { radius: (d: unknown) => nd(d).size + 10 },
+                link: { distance: 110 },
+                manyBody: { strength: (d: unknown) => (nd(d).isCallback ? -320 : -160) },
+              },
+        behaviors:
+          layoutMode === "grid"
+            ? ["drag-element", "drag-canvas", "zoom-canvas"]
+            : ["drag-element-force", "drag-canvas", "zoom-canvas"],
       });
       graph.on("node:click", (evt: unknown) => {
         const id = (evt as { target?: { id?: string } }).target?.id;
-        if (id) onSelectHostRef.current(id);
+        if (!id) return;
+        if (id.startsWith("cluster:")) {
+          const segment = id.slice("cluster:".length);
+          setExpandedRef.current((prev) => ({ ...prev, [segment]: HOSTS_PER_EXPAND }));
+          return;
+        }
+        if (id.startsWith("more:")) {
+          const segment = id.slice("more:".length);
+          setExpandedRef.current((prev) => ({
+            ...prev,
+            [segment]: (prev[segment] ?? HOSTS_PER_EXPAND) + HOSTS_PER_EXPAND,
+          }));
+          return;
+        }
+        onSelectHostRef.current(id);
       });
       graphRef.current = graph;
       applyData();
@@ -265,7 +397,7 @@ export function TopologyGraph({
       graph?.destroy();
       graphRef.current = null;
     };
-  }, [applyData]);
+  }, [applyData, layoutMode]);
 
   // 数据变化 → 重新灌数据 + 布局。sig 只作为重排触发器（applyData 读 gDataRef）。
   // biome-ignore lint/correctness/useExhaustiveDependencies: sig 是刻意的重排触发依赖
