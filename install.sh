@@ -38,10 +38,18 @@ install_docker(){
     local pw key
     pw="$(ask 'Postgres 密码（回车随机生成）' "$(rand)")"
     key="$(ask 'ANTHROPIC_API_KEY（可留空，后续在 UI 配）' '')"
+    cb="$(ask 'ARTEX_CALLBACK_ADDR：目标机器能访问到的本机 IP:端口（反弹 shell / chisel 反向隧道用；目标不能出网可留空，改用 suo5）' '')"
     sed -i.bak "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${pw}|" .env
     sed -i.bak "s|^ANTHROPIC_API_KEY=.*|ANTHROPIC_API_KEY=${key}|" .env
+    sed -i.bak "s|^ARTEX_CALLBACK_ADDR=.*|ARTEX_CALLBACK_ADDR=${cb}|" .env
     rm -f .env.bak
     ok "已生成 .env（POSTGRES_PASSWORD 已设置）"
+    # 隧道二进制不在镜像里：按宿主架构取 chisel / suo5，经 ./data 绑定挂载进容器。
+    if [ ! -s data/tools/suo5 ]; then
+      info "下载隧道工具（chisel / suo5）到 data/tools/…"
+      bash scripts/fetch-tunnel-tools.sh >/dev/null 2>&1 \
+        || warn "隧道工具下载失败，可稍后手动执行 ./scripts/fetch-tunnel-tools.sh"
+    fi
   else
     info "沿用已存在的 .env"
   fi
@@ -88,6 +96,15 @@ install_local(){
 }
 JSON
   ok "已生成 config.json"
+  # 隧道二进制不随源码分发：按本机架构取 chisel / suo5 到 data/tools/。
+  if [ ! -s data/tools/suo5 ]; then
+    info "下载隧道工具（chisel / suo5）到 data/tools/…"
+    bash scripts/fetch-tunnel-tools.sh >/dev/null 2>&1 \
+      || warn "隧道工具下载失败，可稍后手动执行 ./scripts/fetch-tunnel-tools.sh"
+  fi
+  if [ -z "${ARTEX_CALLBACK_ADDR:-}" ]; then
+    warn "未设置 ARTEX_CALLBACK_ADDR：反弹 shell / chisel 反向隧道 / 出网探测不可用；目标不能出网时 tunnel_deploy 用 adapter=suo5 即可"
+  fi
 
   # go 环境检查
   command -v go >/dev/null 2>&1 || die "未检测到 Go，请先安装 Go（>=1.26）：https://go.dev/dl/"

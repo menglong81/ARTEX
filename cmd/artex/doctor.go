@@ -192,7 +192,7 @@ func runDoctor(args []string) int {
 	if cb != "" {
 		check(docOK, "回连地址", "ARTEX_CALLBACK_ADDR = "+cb+cbSrc)
 	} else {
-		check(docWarn, "回连地址", "ARTEX_CALLBACK_ADDR 未设置——反弹 shell / 隧道（期 3/5）回连平台不可用；立足点（webshell）功能不受影响")
+		check(docWarn, "回连地址", "ARTEX_CALLBACK_ADDR 未设置——反弹 shell、chisel 反向隧道与出网探测不可用；tunnel_deploy 仍可用 adapter=suo5（经 webshell 的入站 HTTP 隧道，目标无需出网），立足点（webshell）功能不受影响")
 	}
 
 	// 汇总：有 FAIL 退出码 1
