@@ -119,10 +119,11 @@ func (s *Server) poolChain(headID int64, headProv llm.Provider, headCfg agent.Co
 			members = append(members, m)
 		}
 	}
-	if len(members) < 2 {
+	rules := s.retryPolicy().ErrorRules
+	if len(members) < 2 && len(rules) == 0 {
 		return nil // nothing to fail over to
 	}
-	return llmpool.New(members, s.llmHealth)
+	return llmpool.NewWithPolicy(members, s.llmHealth, rules)
 }
 
 // poolForActive wraps the globally-active provider in the failover chain. Returns

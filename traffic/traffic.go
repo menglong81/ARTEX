@@ -309,6 +309,9 @@ func (t *Traffic) ProxyAddr() string {
 	return "http://" + t.addr
 }
 
+// ProxyAddrRedacted is safe to log. The native recorder address has no password.
+func (t *Traffic) ProxyAddrRedacted() string { return t.ProxyAddr() }
+
 // SetUpstreamProxy points every captured request at a global egress proxy
 // (http/https/socks5, optional user:pass in the URL). An empty raw string clears
 // it, restoring direct dialing. The change is atomic and takes effect on the next
@@ -325,6 +328,14 @@ func (t *Traffic) SetUpstreamProxy(raw string) error {
 	}
 	t.upstream.Store(u)
 	return nil
+}
+
+// UpstreamProxy returns the current egress proxy URL, or empty when direct.
+func (t *Traffic) UpstreamProxy() string {
+	if u := t.upstream.Load(); u != nil {
+		return u.String()
+	}
+	return ""
 }
 
 // ValidateProxyURL parses and checks a proxy URL (http/https/socks5, optional

@@ -89,14 +89,10 @@ export default function LoginPage() {
   return (
     <div className="flex h-dvh">
       {/* Left panel */}
-      <div className="hidden flex-col items-center justify-center bg-primary p-12 text-center lg:flex lg:w-1/3">
-        <div className="relative flex items-center justify-center">
-          <div className="absolute size-80 rounded-full border border-primary-foreground/10" />
-          <div className="absolute size-60 rounded-full border border-primary-foreground/15" />
-          <div className="absolute size-40 rounded-full border border-primary-foreground/20" />
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="ARTEX" width={160} height={160} className="relative brightness-0 invert" />
-        </div>
+      <div className="brand-art hidden flex-col items-center justify-center p-12 text-center text-white lg:flex lg:w-1/3">
+        <img src="/brand/app-icon-dark-128.png" alt="" width={96} height={96} className="mb-4" />
+        <p className="text-3xl font-semibold tracking-tight">0xE<span className="font-normal text-white/60">.ai</span></p>
+        <p className="mt-3 max-w-xs text-sm text-white/70">授权范围内的自主渗透测试</p>
       </div>
 
       {/* Right panel */}
@@ -104,7 +100,7 @@ export default function LoginPage() {
         <div className="w-full max-w-md space-y-10 py-24 lg:py-32">
           <div className="space-y-4 text-center">
             <h2 className="text-2xl font-medium tracking-tight">登录</h2>
-            <p className="mx-auto max-w-xl text-muted-foreground">欢迎回来，请输入密码以继续使用 ARTEX</p>
+            <p className="mx-auto max-w-xl text-muted-foreground">欢迎回来，请输入密码以继续使用 0xE</p>
           </div>
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             <div className="space-y-1.5">

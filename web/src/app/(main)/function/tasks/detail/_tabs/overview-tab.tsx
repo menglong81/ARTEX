@@ -38,6 +38,7 @@ import type {
   TaskConstraint,
   TaskGoal,
   TaskNode,
+  PendingScopeRow,
   TaskScopeRow,
 } from "@/lib/types";
 
@@ -120,6 +121,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
   const [rerunning, setRerunning] = React.useState<Set<string>>(new Set());
   // 测试范围列表 + 新增表单状态。
   const [scope, setScope] = React.useState<TaskScopeRow[]>([]);
+  const [pendingScope, setPendingScope] = React.useState<PendingScopeRow[]>([]);
   const [scopeKind, setScopeKind] = React.useState<TaskScopeRow["kind"]>("root_domain");
   const [scopeValueInput, setScopeValueInput] = React.useState("");
   const [scopeBusy, setScopeBusy] = React.useState(false);
@@ -160,6 +162,14 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       setScope(resp.scope);
     } catch {
       // 忽略：无 asset store 时接口 503，范围卡片自然为空
+    }
+  }, [taskId]);
+
+  const loadPendingScope = React.useCallback(async () => {
+    try {
+      setPendingScope(await api.pendingScope(taskId));
+    } catch {
+      setPendingScope([]);
     }
   }, [taskId]);
 
@@ -397,11 +407,13 @@ export function OverviewTab({ taskId }: { taskId: string }) {
 
     void load();
     void loadScope();
+    void loadPendingScope();
     void loadTokens();
     void loadGoals();
     void loadConstraints();
     const timer = setInterval(() => {
       void load();
+      void loadPendingScope();
       void loadTokens();
       void loadGoals();
       void loadConstraints();
@@ -410,7 +422,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [taskId, loadScope, loadTokens, loadGoals, loadConstraints]);
+  }, [taskId, loadScope, loadPendingScope, loadTokens, loadGoals, loadConstraints]);
 
   const running = intents.filter((i) => i.state === "running");
   const open = intents.filter((i) => i.state === "open");
@@ -891,6 +903,37 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           )}
         </CardContent>
       </Card>
+      {pendingScope.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">待授权网段</CardTitle>
+            <CardDescription>边界外探测到的网段，批准后写入任务范围。共 {pendingScope.length} 条。</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-1.5">
+            {pendingScope.map((row) => (
+              <div key={row.id} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm">
+                <span className="font-mono text-xs">{row.value}</span>
+                <span className="text-muted-foreground text-xs">命中 {row.hits}</span>
+                <Button
+                  size="sm"
+                  className="ml-auto h-7"
+                  onClick={() => void api.decidePendingScope(row.id, "approve").then(loadPendingScope).then(loadScope)}
+                >
+                  批准
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7"
+                  onClick={() => void api.decidePendingScope(row.id, "dismiss").then(loadPendingScope)}
+                >
+                  忽略
+                </Button>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
       {/* Heartbeat */}
       <Card>
         <CardHeader>

@@ -92,6 +92,28 @@ func signJWT(key []byte) (string, error) {
 	}).SignedString(key)
 }
 
+// accessClaims is the subset of the login JWT used by audit logs.
+type accessClaims struct {
+	jwt.RegisteredClaims
+}
+
+func parseAccessToken(tokenStr string, key []byte) (*accessClaims, error) {
+	claims := &accessClaims{}
+	t, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (any, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing method")
+		}
+		return key, nil
+	})
+	if err != nil || !t.Valid {
+		if err == nil {
+			err = fmt.Errorf("token invalid")
+		}
+		return nil, err
+	}
+	return claims, nil
+}
+
 // verifyJWT returns true when tokenStr is a valid, non-expired HS256 token.
 func verifyJWT(tokenStr string, key []byte) bool {
 	t, err := jwt.Parse(tokenStr, func(t *jwt.Token) (any, error) {

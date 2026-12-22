@@ -1,6 +1,7 @@
 package db
 
 import (
+	"reflect"
 	"testing"
 	"time"
 )
@@ -120,7 +121,7 @@ func TestLLMRetryPolicyRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := d.LLMRetryPolicy()
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("policy=%+v, want %+v", got, want)
 	}
 	if d := got.Breaker.Interval(); d != 90*time.Second {
@@ -139,7 +140,7 @@ func TestLLMRetryPolicyRoundTrip(t *testing.T) {
 	if _, err := d.Exec(`DELETE FROM settings WHERE key=$1`, settingLLMRetryPolicy); err != nil {
 		t.Fatal(err)
 	}
-	if got := d.LLMRetryPolicy(); got != (LLMRetryPolicy{}) {
+	if got := d.LLMRetryPolicy(); !reflect.DeepEqual(got, LLMRetryPolicy{}) {
 		t.Fatalf("unset policy=%+v, want zero", got)
 	}
 }

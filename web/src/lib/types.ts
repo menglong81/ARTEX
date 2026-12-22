@@ -255,6 +255,8 @@ export interface Asset {
   task_source?: string;
   task_source_summary?: string;
   task_source_node_id?: number;
+  honeypot_score?: number;
+  honeypot_evidence?: string;
 }
 
 export interface IntentAsset {
@@ -1077,9 +1079,16 @@ export interface LLMRetryOverride {
 // 全局策略 = 上面三层的默认值 + 两层只有全局的：
 //   breaker 轮询熔断（attempts=连续几次瞬时失败熔断，interval_ms=固定冷却时长）
 //   intent  意图重跑（worker 以 model_error 收场后整条意图重跑）
+export interface LLMErrorRule {
+  status: string;
+  action: "retry_same" | "failover" | "reject";
+  hard_failure?: boolean;
+}
+
 export interface LLMRetryPolicy extends LLMRetryOverride {
   breaker: LLMRetryRule;
   intent: LLMRetryRule;
+  error_rules?: LLMErrorRule[];
 }
 
 // ---- LLM 轮询（故障转移）----
@@ -1609,4 +1618,103 @@ export interface InterceptExecution {
   session: string;
   seq: number;
   items: Activity[];
+}
+
+
+export interface PendingScopeRow {
+  id: number;
+  task_id: number;
+  kind: string;
+  value: string;
+  status: "pending" | "approved" | "dismissed";
+  hits: number;
+  first_seen: string;
+  last_seen: string;
+  decided_at?: string;
+}
+
+export interface IntranetNode {
+  id: string;
+  ip: string;
+  segment: string;
+  has_session: boolean;
+  alive_sessions: number;
+  is_callback: boolean;
+}
+
+export interface IntranetEdge {
+  id: string;
+  kind: string;
+  from: string;
+  to: string;
+  state: string;
+}
+
+export interface IntranetSegment {
+  name: string;
+  color_key: string;
+}
+
+export interface IntranetTopology {
+  nodes: IntranetNode[];
+  edges: IntranetEdge[];
+  segments: IntranetSegment[];
+}
+
+export interface ShellSession {
+  id: string;
+  kind: string;
+  url: string;
+  lang: string;
+  platform: string;
+  host_asset_id: string;
+  status: string;
+  last_beat: string;
+  created_by_task?: number;
+}
+
+export interface SessionExecResult {
+  stdout: string;
+  stderr: string;
+  ms: number;
+  timed_out: boolean;
+  error?: string;
+}
+
+export interface SessionFsEntry {
+  name: string;
+  is_dir: boolean;
+  size: number;
+}
+
+export interface SessionReadResult {
+  content?: string;
+  content_base64?: string;
+  truncated: boolean;
+}
+
+export interface TunnelInfo {
+  id: string;
+  task_id: number;
+  kind: string;
+  state: string;
+  listen_host: string;
+  listen_port: number;
+  target_host?: string;
+  target_port?: number;
+  via_session_id: string;
+  last_check: string;
+  error?: string;
+}
+
+export interface Credential {
+  id: string;
+  cred_type: string;
+  username: string;
+  domain: string;
+  secret_masked: string;
+  source: string;
+  verified: boolean;
+  created_at: string;
+  task_id?: number;
 }
