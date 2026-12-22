@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { Loader2Icon, NetworkIcon, RefreshCwIcon } from "lucide-react";
+import { Loader2Icon, NetworkIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,6 +31,25 @@ export default function IntranetPage() {
   const [loadingTunnels, setLoadingTunnels] = React.useState(true);
   const [loadingCreds, setLoadingCreds] = React.useState(true);
 
+  // 台账加载失败时记录错误文本（key = 台账名）。此前四个 load 都是静默吞错：
+  // 后端 500 时页面看起来和"没有数据"一模一样，操作者无法区分"确实为空"和
+  // "读取失败"（一次 jwt.key 变更导致的解密失败就被当成了"暂无会话"）。
+  const [loadErrors, setLoadErrors] = React.useState<Record<string, string>>({});
+  const setLoadError = React.useCallback((key: string, msg: string | null) => {
+    setLoadErrors((cur) => {
+      if (msg === null) {
+        if (!(key in cur)) return cur;
+        const next = { ...cur };
+        delete next[key];
+        return next;
+      }
+      if (cur[key] === msg) return cur;
+      return { ...cur, [key]: msg };
+    });
+  }, []);
+  const errorKeys = Object.keys(loadErrors);
+  const describeError = (e: unknown) => (e instanceof Error && e.message ? e.message : String(e ?? "未知错误"));
+
   const [tab, setTab] = React.useState("sessions");
   const [hostFilter, setHostFilter] = React.useState<HostFilter | null>(null);
   const [workbenchSession, setWorkbenchSession] = React.useState<ShellSession | null>(null);
@@ -53,12 +72,16 @@ export default function IntranetPage() {
     setLoadingTopology(true);
     api
       .intranetTopology(taskParam)
-      .then(setTopology)
-      .catch(() => {
-        /* 保留上一次数据 */
+      .then((t) => {
+        setLoadError("拓扑", null);
+        setTopology(t);
+      })
+      .catch((e: unknown) => {
+        /* 保留上一次数据，但把错误显示出来 */
+        setLoadError("拓扑", describeError(e));
       })
       .finally(() => setLoadingTopology(false));
-  }, [taskParam]);
+  }, [taskParam, setLoadError]);
 
   // 会话列表 10s 轮询；签名相同则跳过 setState，避免打开工作台时无谓重渲染。
   const sigRef = React.useRef("");
@@ -68,41 +91,51 @@ export default function IntranetPage() {
       api
         .shellSessions(taskParam)
         .then((items) => {
+          setLoadError("会话", null);
           const sig = JSON.stringify(items);
           if (sig !== sigRef.current) {
             sigRef.current = sig;
             setSessions(items);
           }
         })
-        .catch(() => {
-          /* 保留上一次数据 */
+        .catch((e: unknown) => {
+          /* 保留上一次数据，但把错误显示出来 */
+          setLoadError("会话", describeError(e));
         })
         .finally(() => initial && setLoadingSessions(false));
     },
-    [taskParam],
+    [taskParam, setLoadError],
   );
 
   const loadTunnels = React.useCallback(() => {
     setLoadingTunnels(true);
     api
       .tunnels(taskParam)
-      .then(setTunnels)
-      .catch(() => {
-        /* 保留上一次数据 */
+      .then((t) => {
+        setLoadError("隧道", null);
+        setTunnels(t);
+      })
+      .catch((e: unknown) => {
+        /* 保留上一次数据，但把错误显示出来 */
+        setLoadError("隧道", describeError(e));
       })
       .finally(() => setLoadingTunnels(false));
-  }, [taskParam]);
+  }, [taskParam, setLoadError]);
 
   const loadCreds = React.useCallback(() => {
     setLoadingCreds(true);
     api
       .credentials(taskParam)
-      .then(setCredentials)
-      .catch(() => {
-        /* 保留上一次数据 */
+      .then((c) => {
+        setLoadError("凭据", null);
+        setCredentials(c);
+      })
+      .catch((e: unknown) => {
+        /* 保留上一次数据，但把错误显示出来 */
+        setLoadError("凭据", describeError(e));
       })
       .finally(() => setLoadingCreds(false));
-  }, [taskParam]);
+  }, [taskParam, setLoadError]);
 
   React.useEffect(() => {
     loadTopology();
@@ -186,6 +219,39 @@ export default function IntranetPage() {
           </Button>
         </div>
       </div>
+
+      {/* 台账读取失败：明确显示而不是让空列表冒充"没有数据" */}
+      {errorKeys.length > 0 && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm"
+        >
+          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="font-medium text-destructive">
+              部分台账读取失败，下方显示的可能是旧数据或不完整的数据
+            </div>
+            {errorKeys.map((k) => (
+              <div key={k} className="break-all text-muted-foreground">
+                <span className="font-medium">{k}：</span>
+                {loadErrors[k]}
+              </div>
+            ))}
+            <div className="text-muted-foreground">
+              若提示"解密失败"或"密钥不匹配"，通常是 data/jwt.key 被重新生成，旧记录需删除后重新登记。
+            </div>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 shrink-0"
+            aria-label="关闭错误提示"
+            onClick={() => setLoadErrors({})}
+          >
+            <XIcon className="size-4" />
+          </Button>
+        </div>
+      )}
 
       {/* 上半部：内网拓扑 */}
       <Card>

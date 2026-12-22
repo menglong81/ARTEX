@@ -63,6 +63,11 @@ func sessionItem(rec *db.SessionRecord) map[string]any {
 		"last_beat": rec.LastBeat, "created_at": rec.CreatedAt,
 		"created_by_task": rec.CreatedByTask, "created_by_intent": rec.CreatedByIntent,
 	}
+	// 解密失败（通常是 data/jwt.key 被重新生成）：照常列出，但带上原因，
+	// 前端显示为"密钥不匹配、不可用"，操作者才知道该删掉重建而不是以为没数据。
+	if rec.SecretUnreadable != "" {
+		item["secret_unreadable"] = rec.SecretUnreadable
+	}
 	// platform 在 secret JSON 里(探测指纹);解析失败只缺字段,不影响列表。
 	var sec session.Secret
 	if err := json.Unmarshal(rec.Secret, &sec); err == nil && sec.Platform != "" {
@@ -783,7 +788,8 @@ func (s *Server) taskIntranet(taskID int64) bool {
 	if s.sessStore != nil {
 		if recs, err := s.sessStore.List(s.ctx, db.SessionAlive); err == nil {
 			for _, r := range recs {
-				if r.CreatedByTask == taskID {
+				// 解密失败的记录不是一个能用的立足点，不触发内网期模式。
+				if r.CreatedByTask == taskID && r.SecretUnreadable == "" {
 					return true
 				}
 			}
@@ -804,7 +810,8 @@ func (s *Server) taskHasAliveSession(taskID int64) bool {
 		return false
 	}
 	for _, r := range recs {
-		if r.CreatedByTask == taskID {
+		// 解密失败（密钥变更）的记录只是台账里的一行，不是一个能用的立足点。
+		if r.CreatedByTask == taskID && r.SecretUnreadable == "" {
 			return true
 		}
 	}

@@ -31,6 +31,11 @@ type SessionRecord struct {
 	CreatedByIntent int64           `json:"created_by_intent,omitempty"`
 	LastBeat        time.Time       `json:"last_beat"`
 	CreatedAt       time.Time       `json:"created_at"`
+	// SecretUnreadable 非空表示 Secret 解密失败（典型原因：data/jwt.key 被重新生成，
+	// 旧密文用的是上一把密钥）。这样的记录不能被执行、也不能算作可用立足点，但
+	// 仍应出现在台账里，让操作者知道"有一条会话因密钥变更而失效"，而不是整张列表 500。
+	// 仅由 List 填充；Get 对解密失败仍直接返回错误（要用的会话必须真的可用）。
+	SecretUnreadable string `json:"secret_unreadable,omitempty"`
 }
 
 const (
@@ -154,6 +159,14 @@ const sessionCols = `id, kind, COALESCE(host_asset_id,0), url, secret, lang, sta
 	COALESCE(created_by_task,0), COALESCE(created_by_intent,0), last_beat, created_at`
 
 func (s *SessionStore) scan(row interface{ Scan(...any) error }) (*SessionRecord, error) {
+	return s.scanRow(row, false)
+}
+
+// scanRow 读一行并解密 secret。tolerant=false（Get）时解密失败返回错误；
+// tolerant=true（List）时解密失败只填 SecretUnreadable，记录照常返回——
+// 一条密文坏了不能让整个台账接口 500，否则操作者看到的是"暂无会话"，
+// 根本看不出是密钥问题。
+func (s *SessionStore) scanRow(row interface{ Scan(...any) error }, tolerant bool) (*SessionRecord, error) {
 	var r SessionRecord
 	var enc string
 	if err := row.Scan(&r.ID, &r.Kind, &r.HostAssetID, &r.URL, &enc, &r.Lang, &r.Status,
@@ -162,7 +175,11 @@ func (s *SessionStore) scan(row interface{ Scan(...any) error }) (*SessionRecord
 	}
 	plain, err := s.decrypt(enc)
 	if err != nil {
-		return nil, fmt.Errorf("session %d: %w", r.ID, err)
+		if !tolerant {
+			return nil, fmt.Errorf("session %d: %w", r.ID, err)
+		}
+		r.SecretUnreadable = err.Error()
+		return &r, nil
 	}
 	r.Secret = plain
 	return &r, nil
@@ -194,7 +211,7 @@ func (s *SessionStore) List(ctx context.Context, status string) ([]*SessionRecor
 	defer rows.Close()
 	out := []*SessionRecord{}
 	for rows.Next() {
-		r, err := s.scan(rows)
+		r, err := s.scanRow(rows, true)
 		if err != nil {
 			return nil, err
 		}

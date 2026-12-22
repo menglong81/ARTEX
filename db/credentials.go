@@ -38,6 +38,9 @@ type CredentialRecord struct {
 	Source      string    `json:"source"`
 	Verified    bool      `json:"verified"`
 	CreatedAt   time.Time `json:"created_at"`
+	// SecretUnreadable 非空表示 Secret 解密失败（通常因 jwt.key 变更）。仅 List 填充；
+	// 这条凭据不可用，但仍列出以便操作者删除重建。
+	SecretUnreadable string `json:"secret_unreadable,omitempty"`
 }
 
 // ValidCredType 校验凭据类型。
@@ -145,6 +148,12 @@ const credentialCols = `id, task_id, COALESCE(host_asset_id,0), username, cred_t
 	domain, source, verified, created_at`
 
 func (s *CredentialStore) scan(row interface{ Scan(...any) error }) (*CredentialRecord, error) {
+	return s.scanRow(row, false)
+}
+
+// scanRow 与 SessionStore.scanRow 同构：Get 严格（解密失败即错），List 容忍
+// （只填 SecretUnreadable，记录照常返回），一条坏密文不能拖垮整个凭据列表。
+func (s *CredentialStore) scanRow(row interface{ Scan(...any) error }, tolerant bool) (*CredentialRecord, error) {
 	var r CredentialRecord
 	var enc string
 	if err := row.Scan(&r.ID, &r.TaskID, &r.HostAssetID, &r.Username, &r.CredType, &enc,
@@ -153,7 +162,11 @@ func (s *CredentialStore) scan(row interface{ Scan(...any) error }) (*Credential
 	}
 	plain, err := s.decrypt(enc)
 	if err != nil {
-		return nil, fmt.Errorf("credential %d: %w", r.ID, err)
+		if !tolerant {
+			return nil, fmt.Errorf("credential %d: %w", r.ID, err)
+		}
+		r.SecretUnreadable = err.Error()
+		return &r, nil
 	}
 	r.Secret = plain
 	return &r, nil
@@ -179,7 +192,7 @@ func (s *CredentialStore) ListByTask(ctx context.Context, taskID int64) ([]*Cred
 	defer rows.Close()
 	out := []*CredentialRecord{}
 	for rows.Next() {
-		r, err := s.scan(rows)
+		r, err := s.scanRow(rows, true)
 		if err != nil {
 			return nil, err
 		}
@@ -199,7 +212,7 @@ func (s *CredentialStore) ListAll(ctx context.Context) ([]*CredentialRecord, err
 	defer rows.Close()
 	out := []*CredentialRecord{}
 	for rows.Next() {
-		r, err := s.scan(rows)
+		r, err := s.scanRow(rows, true)
 		if err != nil {
 			return nil, err
 		}

@@ -1671,6 +1671,8 @@ export interface ShellSession {
   status: string;
   last_beat: string;
   created_by_task?: number;
+  /** 非空 = secret 解密失败（通常因 data/jwt.key 变更）：此会话不可执行，需删除后重新登记。 */
+  secret_unreadable?: string;
 }
 
 export interface SessionExecResult {

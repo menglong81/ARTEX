@@ -39,7 +39,20 @@ function matchesHost(s: ShellSession, f: HostFilter | null): boolean {
   return s.host_asset_id === f.id || s.host_asset_id === f.ip;
 }
 
-function StatusBadge({ status }: { status: string }) {
+function StatusBadge({ status, unreadable }: { status: string; unreadable?: string }) {
+  // secret 解密失败（通常 data/jwt.key 变更）：记录还在，但不是一个能用的会话。
+  if (unreadable) {
+    return (
+      <Badge
+        variant="outline"
+        className="gap-1.5 text-xs text-amber-600"
+        title={`secret 无法解密：${unreadable}。请删除此会话后重新登记。`}
+      >
+        <span className="size-1.5 rounded-full bg-amber-500" />
+        密钥不匹配
+      </Badge>
+    );
+  }
   const alive = status === "alive";
   return (
     <Badge
@@ -216,7 +229,7 @@ export function SessionsTab({
                         </div>
                       </TableCell>
                       <TableCell>
-                        <StatusBadge status={s.status} />
+                        <StatusBadge status={s.status} unreadable={s.secret_unreadable} />
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground tabular-nums">
                         {fmtTime(s.last_beat)}
@@ -227,8 +240,12 @@ export function SessionsTab({
                             variant="outline"
                             size="sm"
                             className="h-7 gap-1"
-                            title="对目标发无害探针,校验会话存活"
-                            disabled={probingId === s.id}
+                            title={
+                              s.secret_unreadable
+                                ? "secret 无法解密，此会话不可用，请删除后重新登记"
+                                : "对目标发无害探针,校验会话存活"
+                            }
+                            disabled={probingId === s.id || !!s.secret_unreadable}
                             onClick={() => probe(s)}
                           >
                             {probingId === s.id ? (
@@ -238,11 +255,18 @@ export function SessionsTab({
                             )}
                             探活
                           </Button>
-                          <Button variant="outline" size="sm" className="h-7 gap-1" onClick={() => onOpenWorkbench(s)}>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 gap-1"
+                            title={s.secret_unreadable ? "secret 无法解密，此会话不可用" : undefined}
+                            disabled={!!s.secret_unreadable}
+                            onClick={() => onOpenWorkbench(s)}
+                          >
                             <TerminalIcon className="size-3.5" />
                             工作台
                           </Button>
-                          {s.status === "alive" && (
+                        {s.status === "alive" && !s.secret_unreadable && (
                             <Button
                               variant="outline"
                               size="sm"
