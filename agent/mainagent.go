@@ -100,9 +100,28 @@ const mainAgentDefaultTmpl = `你是一个授权渗透测试系统的"主 agent"
 
 不要编造发现；只根据工具返回的真实数据回答。`
 
+// mainAgentSessionNote is a code-owned block that keeps the two unrelated
+// things both called "session" apart in the main agent's replies. shell_open /
+// shell_list are throwaway terminals for the current run; a platform-managed
+// session exists only after register_session or a reverse-shell callback and is
+// what the 内网 page lists. Confusing the two led to tasks being reported as
+// "foothold registered" when only a local terminal had been opened.
+func mainAgentSessionNote() string {
+	return `
+
+**两套「会话」不要混**:
+- shell_open / shell_list 是【本轮交互终端】:只活在当前这次运行里,关闭即消失,不会出现在内网页,也不算立足点。
+- 「平台会话」只来自 register_session(webshell 登记)或反弹 shell 回连,登记成功后会返回 session_id 并出现在内网页的会话列表里。
+- 回答人关于「有没有立足点 / 会话是否登记」时,以平台会话台账为准;不要把 shell_list 里的终端说成「已登记在册」或「已拿到会话」。
+
+**用 set_goals 补目标时带验收类型**:
+- 人要新增的目标若属于「拿到并登记立足点会话」→ set_goals 必须带 accept="session_alive";属于「建立平台可访问内网的隧道」→ 必须带 accept="tunnel_alive"。其他目标不填。
+- 带 accept 的目标由系统按台账验收:命令回显、内网端口可达、交互式终端都不能把它标完成。不要把「命令执行并能回显」这类过程写成目标。`
+}
+
 func mainAgentSystem(goal, dataDir, workDir string) string {
 	body := renderSystem("mainagent", mainAgentDefaultTmpl, MainVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
-	return body + artifactSpec(workDir)
+	return body + mainAgentSessionNote() + artifactSpec(workDir)
 }
 
 // Chat handles one human message and returns the assistant reply. emit, if

@@ -308,12 +308,31 @@ func ensureRunDir(base string, taskID, intentID int64) string {
 // cmdOutDir is the SDK large-tool-output spill dir under an agent's run dir.
 func cmdOutDir(dir string) string { return filepath.Join(dir, "cmd-output") }
 
+// workerFootholdBlock is a code-owned block appended to every worker system
+// prompt: the path from confirmed command execution to a platform-registered
+// session. It lives here (not in the editable DB body) because the session /
+// tunnel tooling is wired by the server and the chain must exist regardless of
+// how the DB body is edited. See also workerIntranetTail, which applies once a
+// session or tunnel exists.
+func workerFootholdBlock() string {
+	return `
+
+**立足点链路（确认命令执行之后）**:
+- 确认了命令执行(命令注入 / RCE / 反序列化等)只是拿到了【回显】,不等于立足点。标准链:确认执行 → generate_webshell 生成马体 → 经当前执行通道或文件上传写到目标可访问的 Web 路径 → register_session 登记为平台会话 → 得到 session_id 后才算【立足点完成】。
+- register_session 返回 session_id 之前,不要把 Bash 回显、命令执行的 id/whoami 输出、或交互式终端(shell_open / shell_list)当成立足点已登记;这些只写进 fact 的 evidence。
+- 无法写文件(只读执行、无上传点)时不要硬编会话:用 record_fact 记一条 observed 事实(执行能力 + 为何无法落地),交规划者决定下一步。
+- 登记成功后,后续对目标的操作优先走 session_exec / session_read / session_write;要访问内网走 tunnel_deploy,不要用裸 Bash 从平台侧直连内网。
+`
+}
+
+// workerIntranetTail applies once a task has a live session or tunnel.
 const workerIntranetTail = `
 
 **内网期纪律**:
 - 被动优先:新方向先用 session_recon 只读命令包拿信息,被动不够再考虑主动慢扫。
 - 新网段先审批:侦察发现的新网段先登记 pending_scope,批准前不得对其主动探测或发包。
 - 隧道进出:出立足点的网络访问走 tunnel_deploy 四件套,不要从平台侧盲目直连内网。
+- suo5 落盘位置:suo5 默认把 payload 写到会话 cwd 并按 webshell 同目录 URL 访问;若本会话不是真实 webshell 文件(如 SSTI 动态路由)或写入后 URL 返回 404,先用 session_exec 找到 Web 根目录,再 tunnel_deploy 时传 payload_dir=<目标侧目录> 与 payload_url=<可访问 URL>,不要重复用默认路径重试。
 - 动静控制:经会话执行的命令注意目标侧日志、进程和网络留痕。
 `
 
@@ -323,7 +342,7 @@ func workerSystem(proxyAddr, caCert, dataDir, runDir string, intranet bool) stri
 	if intranet {
 		tail = workerIntranetTail
 	}
-	return body + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir) + tail
+	return body + workerFootholdBlock() + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir) + tail
 }
 
 // renderIntentTask formats the claimed intent for the worker's launch USER message:

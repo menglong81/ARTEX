@@ -239,6 +239,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.seedCredentialTools()
 		s.initTunnels(dataDir)
 		s.seedTunnelTools()
+		// prove_goal 的台账验收探针：目标带 accept=session_alive/tunnel_alive 时，
+		// 只有平台会话/隧道台账里真有存活记录才允许标 met（见 server/intranet.go goalAccept）。
+		agent.GoalAcceptProbe = s.goalAccept
 		s.initReverse(dataDir)
 		s.seedReverseTools()
 		if err := s.seedFindingRetester(); err != nil {

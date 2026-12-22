@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/session"
 )
@@ -789,4 +790,62 @@ func (s *Server) taskIntranet(taskID int64) bool {
 		}
 	}
 	return false
+}
+
+// taskHasAliveSession reports whether taskID owns at least one platform session
+// whose status is alive. Registered sessions are the only thing that counts as a
+// foothold — a shell_open terminal or a command-injection echo never appears here.
+func (s *Server) taskHasAliveSession(taskID int64) bool {
+	if taskID <= 0 || s.sessStore == nil {
+		return false
+	}
+	recs, err := s.sessStore.List(s.ctx, db.SessionAlive)
+	if err != nil {
+		return false
+	}
+	for _, r := range recs {
+		if r.CreatedByTask == taskID {
+			return true
+		}
+	}
+	return false
+}
+
+// taskHasAliveTunnel reports whether taskID owns at least one tunnel in the
+// alive state (alive is only set after the in-tunnel decisive verification).
+func (s *Server) taskHasAliveTunnel(taskID int64) bool {
+	if taskID <= 0 || s.tunnels == nil {
+		return false
+	}
+	recs, err := s.tunnels.TaskRecords(s.ctx, taskID)
+	if err != nil {
+		return false
+	}
+	for _, r := range recs {
+		if r.State == db.TunnelAlive {
+			return true
+		}
+	}
+	return false
+}
+
+// goalAccept is the ledger probe behind prove_goal's hard acceptance check
+// (agent.ToolSet.goalAccept). It answers from the platform's own records, never
+// from the evidence text, so a goal that declares accept=session_alive /
+// tunnel_alive cannot be met by prose alone. The returned detail is surfaced to
+// the planner in the tool error so it knows what is still missing.
+func (s *Server) goalAccept(taskID int64, accept string) (bool, string) {
+	switch accept {
+	case agent.GoalAcceptSession:
+		if s.taskHasAliveSession(taskID) {
+			return true, "本任务已有存活会话"
+		}
+		return false, "本任务没有状态为 alive 的平台会话（内网页会话列表为空）"
+	case agent.GoalAcceptTunnel:
+		if s.taskHasAliveTunnel(taskID) {
+			return true, "本任务已有存活隧道"
+		}
+		return false, "本任务没有状态为 alive 的隧道（tunnel_deploy 尚未成功通过隧道内验证）"
+	}
+	return false, "未知的验收类型 " + accept
 }

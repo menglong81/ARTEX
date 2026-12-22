@@ -66,10 +66,92 @@ const goalsScopeTail = `
 - 若目标/描述中没有任何明确资产范围，则**不要**调用 add_task_scope。
 先用 add_task_scope 登记范围（如有），再调用 set_goals 提交目标。`
 
+// GoalAccept* are the optional hard-acceptance kinds a goal may carry (payload
+// key "accept"). When set, prove_goal checks the platform ledger — not the
+// planner's word — before the goal can be marked met.
+const (
+	GoalAcceptSession = "session_alive" // a platform-registered session (sessions.status=alive)
+	GoalAcceptTunnel  = "tunnel_alive"  // a verified tunnel (tunnels.state=alive)
+)
+
+// goalAcceptOf reads a goal node's acceptance kind ("" = none).
+func goalAcceptOf(payload json.RawMessage) string {
+	var p struct {
+		Accept string `json:"accept"`
+	}
+	_ = json.Unmarshal(payload, &p)
+	switch strings.TrimSpace(p.Accept) {
+	case GoalAcceptSession, GoalAcceptTunnel:
+		return strings.TrimSpace(p.Accept)
+	}
+	return ""
+}
+
+// footholdGoalTerms are the phrases that mark a goal as a foothold / intranet
+// goal. They are deliberately narrow: "shell", "execute", "command" and the
+// like appear in ordinary vulnerability goals ("confirm command injection")
+// and must NOT trip the ledger check. A goal whose text contains one of these
+// but carries no `accept` is still checked against the ledger — this is the
+// code-level backstop for a decomposer (or a human) that forgot the field.
+var footholdGoalTerms = []string{
+	"立足点", "会话", "隧道", "进入内网", "内网可达", "访问内网",
+}
+
+// inferGoalAccept returns the acceptance kind implied by a goal's TEXT alone
+// ("" = not a foothold goal). A tunnel phrase wins over a session phrase when
+// both appear, because a tunnel presupposes a session and is the stricter
+// condition.
+func inferGoalAccept(text string) string {
+	t := strings.ToLower(strings.TrimSpace(text))
+	if t == "" {
+		return ""
+	}
+	for _, k := range []string{"隧道", "进入内网", "内网可达", "访问内网"} {
+		if strings.Contains(t, k) {
+			return GoalAcceptTunnel
+		}
+	}
+	for _, k := range []string{"立足点", "会话"} {
+		if strings.Contains(t, k) {
+			return GoalAcceptSession
+		}
+	}
+	return ""
+}
+
+// effectiveGoalAccept is what prove_goal enforces for a goal: the explicit
+// `accept` if present, otherwise the kind inferred from the text. Returns
+// ("", false) for a goal that is not a foothold goal at all.
+func effectiveGoalAccept(payload json.RawMessage) (string, bool) {
+	if acc := goalAcceptOf(payload); acc != "" {
+		return acc, true
+	}
+	var p struct {
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(payload, &p)
+	if acc := inferGoalAccept(p.Text); acc != "" {
+		return acc, true
+	}
+	return "", false
+}
+
+// goalsAcceptTail is a code-owned tail (same pattern as goalsScopeTail) that
+// tells the decomposer which goals need a ledger-checked acceptance kind.
+// Only foothold / intranet-reach goals get one; everything else is unchanged.
+const goalsAcceptTail = `
+
+**额外职责：为「立足点 / 内网可达」类目标标注验收类型**
+目标属于下列两类时，除 text 外还要给 accept 字段（其他目标一律不填）：
+- 目标的最终结果是【在本任务拿到并登记一个立足点会话】（如"获得 webshell 并登记为会话""拿到平台可管理的立足点"）→ accept="session_alive"。
+- 目标的最终结果是【平台能经隧道访问到内网】（如"建立到内网的隧道""让平台能访问内网主机 X"）→ accept="tunnel_alive"。
+带 accept 的目标由系统按平台台账验收（会话列表 / 隧道列表里必须真的有存活记录），不是只凭一段文字证据。因此**不要把"命令执行有回显""某个内网端口能通""开一个交互式终端"写成这类目标**——那些只是过程，不是最终结果；也不要把 attack 步骤（上传文件、写 webshell）单独列为目标。`
+
 // GoalSpec is one decomposed objective.
 type GoalSpec struct {
 	Text      string `json:"text"`
 	VulnClass string `json:"vulnclass,omitempty"`
+	Accept    string `json:"accept,omitempty"`
 }
 
 // DecomposeGoals asks the LLM to break a pentest task goal into discrete,
@@ -138,6 +220,11 @@ func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir,
 		tools = append(tools, tsx.addTaskScope())
 		sys += goalsScopeTail
 	}
+	// The acceptance-kind tail is appended whenever set_goals can persist the
+	// field (i.e. an exploration store is present), independent of scope wiring.
+	if ts != nil {
+		sys += goalsAcceptTail
+	}
 	userMsg := "任务目标：\n" + goalText
 	if d := strings.TrimSpace(desc); d != "" {
 		userMsg += "\n\n任务描述（背景信息，可能含靶标范围/flag 数量/交战说明；仅供参考，不要臆造其中未提及的内容）：\n" + d
@@ -172,10 +259,11 @@ func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir,
 		var p struct {
 			Text      string `json:"text"`
 			VulnClass string `json:"vulnclass"`
+			Accept    string `json:"accept"`
 		}
 		_ = json.Unmarshal(n.Payload, &p)
 		if strings.TrimSpace(p.Text) != "" {
-			out = append(out, GoalSpec{Text: p.Text, VulnClass: p.VulnClass})
+			out = append(out, GoalSpec{Text: p.Text, VulnClass: p.VulnClass, Accept: goalAcceptOf(n.Payload)})
 		}
 	}
 	return out

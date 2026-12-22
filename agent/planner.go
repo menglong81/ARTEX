@@ -339,9 +339,24 @@ const plannerDefaultTmpl = `你是一个网络安全平台授权渗透测试系�
 
 不重复、不硬凑；但目标未达成、又有未覆盖且更深的打法时，该派就派。简洁、聚焦、高效。`
 
+// plannerAcceptNote is a code-owned block that keeps the planner honest about
+// foothold / tunnel goals. Those goals carry an `accept` kind and prove_goal
+// checks the platform ledger for them; this tells the planner what does NOT
+// count so it does not burn rounds trying to prove them with the wrong evidence.
+func plannerAcceptNote() string {
+	return `
+
+**立足点 / 隧道类目标的验收（系统按台账核对，不是看证据文字）**:
+- 目标带 accept=session_alive：只有本任务已通过 register_session 登记、且内网页会话列表里状态为 alive 时才算达成。
+- 目标带 accept=tunnel_alive：只有本任务 tunnel_deploy 成功、且隧道列表里状态为 alive（已通过隧道内验证）时才算达成。
+- **没填 accept 但目标文字含「立足点 / 会话 / 隧道 / 进入内网 / 内网可达 / 访问内网」的，系统同样按台账验收**（这是兜底，不依赖拆解时是否填了字段）；若确实不是这类目标，用 set_goals 重新登记一个不含这些词的目标。
+- **以下都不算数，不要据此 prove_goal**：命令执行的回显（id/whoami/目录列表）、某个内网端口能连通、交互式终端（shell_open / shell_list 里的 sh_N）、"上传了文件但没登记会话"。这些只能作为 fact 记录。
+- 未达成时：按「确认执行 → generate_webshell → 写入目标可访问路径 → register_session → tunnel_deploy」继续派意图，不要反复用同一类证据尝试 prove_goal（系统会拒绝并返回缺失项）。`
+}
+
 func plannerSystem(goal, dataDir, workDir string) string {
 	body := renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
-	return body + artifactSpec(workDir)
+	return body + plannerAcceptNote() + artifactSpec(workDir)
 }
 
 // Plan runs one planning round. emit, if non-nil, receives the planner's execution
