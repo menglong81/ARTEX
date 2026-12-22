@@ -10,7 +10,9 @@
 #   --build-arg NPM_REGISTRY=https://registry.npmmirror.com
 
 ########## 阶段 1：前端静态导出 ##########
-FROM node:20-bookworm AS web
+# 编译阶段跑在构建机自己的架构上。镜像仍按 --platform linux/amd64 产出，
+# 前端是静态文件，Go 用 TARGETARCH 交叉编译，避免在 Apple 芯片上用模拟跑 tsc。
+FROM --platform=$BUILDPLATFORM node:20-bookworm AS web
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 WORKDIR /web
 # --ignore-scripts：跳过 prepare(husky)——容器里没有 .git，husky 会失败；
@@ -21,16 +23,18 @@ COPY web/ ./
 RUN NEXT_EXPORT=1 npm run build:static
 
 ########## 阶段 2：Go 后端（内嵌前端，静态编译）##########
-FROM golang:1.26-bookworm AS gobuild
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS gobuild
 ARG TARGETARCH
 ARG GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct
 WORKDIR /src
 COPY go.mod go.sum ./
+# replace 指向本地 ./norma，下载模块前必须先把这份源码放进构建上下文。
+COPY norma/ ./norma/
 RUN go mod download
 COPY . .
 # 前端静态产物从 web 阶段拷入（.dockerignore 已排除宿主 dist，不会冲突）
 COPY --from=web /web/out/ server/webui/dist/
-RUN CGO_ENABLED=0 GOARCH="${TARGETARCH}" go build -tags embedui -trimpath -o /out/artex ./cmd/artex
+RUN CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH}" go build -tags embedui -trimpath -o /out/artex ./cmd/artex
 
 ########## 阶段 3：运行镜像（同原版：工具 + Playwright 预装）##########
 FROM python:3.12-slim-bookworm
