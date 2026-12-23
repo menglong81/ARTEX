@@ -58,3 +58,6 @@ Thumbs.db
 /bench/
 /Dockerfile.bench
 /Dockerfile.bench.v2
+# gofmt 在挂载目录上留下的带随机后缀副本（*.go.<数字>），不提交
+*.go.[0-9]*
+*.go.[0-9]*.*

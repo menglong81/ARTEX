@@ -44,8 +44,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             <SidebarMenuButton asChild>
               <Link prefetch={false} href="/function/tasks">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/logo.png" alt="ARTEX" width={40} height={40} className="shrink-0" />
-                <span className="font-semibold text-base">{APP_CONFIG.name}</span>
+                <span className="inline-flex size-8 shrink-0">
+                  <img src="/brand/app-icon-light-128.png" alt="" width={32} height={32} className="size-full dark:hidden" />
+                  <img src="/brand/app-icon-dark-128.png" alt="" width={32} height={32} className="hidden size-full dark:block" />
+                </span>
+                <span className="font-semibold text-base">{APP_CONFIG.name}<span className="font-normal text-muted-foreground">.ai</span></span>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>

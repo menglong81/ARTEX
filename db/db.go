@@ -93,6 +93,27 @@ func DSN() (dsn, source string, err error) {
 	return config.PostgresDSN()
 }
 
+// Probe is a read-only connectivity check for `artex doctor`. It pings and, when
+// the schema exists, counts llm_profiles. It does not migrate or seed.
+// A negative count means the database is reachable but llm_profiles is missing.
+func Probe(dsn string) (int, error) {
+	sqlDB, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return -1, err
+	}
+	defer sqlDB.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := sqlDB.PingContext(ctx); err != nil {
+		return -1, err
+	}
+	var n int
+	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM llm_profiles`).Scan(&n); err != nil {
+		return -1, nil
+	}
+	return n, nil
+}
+
 // DB wraps the shared *sql.DB. PG handles its own connection pool + concurrency
 // (MVCC), so unlike the old SQLite store there is no process-wide write mutex.
 type DB struct{ *sql.DB }
@@ -322,7 +343,16 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // declares `mcps: ScopeSentry`, which only takes effect once it's made visible and
 // that MCP is enabled/configured.
 var builtinSkillVisibility = map[string][]string{
-	"api-recon": {"auto", "pentest", "worker"},
+	"api-recon":                   {"auto", "pentest", "worker"},
+	"web-injection-playbook":      {"auto", "pentest", "worker"},
+	"authz-token-abuse":           {"auto", "pentest", "worker"},
+	"ssrf-and-server-side-chains": {"auto", "pentest", "worker"},
+	"deser-and-parser-chains":     {"auto", "pentest", "worker"},
+	"recon-and-content-discovery": {"auto", "pentest", "worker"},
+	"modern-web-surface":          {"auto", "pentest", "worker"},
+	"chains-pivot":                {"auto", "pentest", "worker"},
+	"chains-ad":                   {"auto", "pentest", "worker"},
+	"chains-priv":                 {"auto", "pentest", "worker"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default

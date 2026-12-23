@@ -99,6 +99,15 @@ docker compose up -d          # 拉取 mianhuatang11/artex 镜像 + postgres
 
 镜像已含常用工具（ripgrep/curl/vim/npm/nmap…）；`./skills` 与 `./data` 以绑定挂载持久化。
 
+**隧道与回连（拿到立足点后进入内网用，可选）**：镜像不内置隧道二进制，需要时执行一次
+
+```bash
+./scripts/fetch-tunnel-tools.sh   # 下载 chisel / suo5 及 suo5 payload 到 data/tools/
+```
+
+并在 `.env` 里填 `ARTEX_CALLBACK_ADDR=<目标机器能访问到的 ARTEX IP:端口>`（反弹 shell、chisel 反向隧道、出网探测需要）。
+目标完全不能出网的靶场可留空，此时 `tunnel_deploy` 仍可用 `adapter=suo5`（经 webshell 的入站 HTTP 隧道，不依赖目标出网）。
+
 远程 MCP 可在系统设置中选择 `http`（Streamable HTTP）或 `sse`（旧版 SSE）。
 旧版 SSE 服务通常使用 `GET /sse` 建立事件流，再通过服务返回的
 `/message?sessionId=...` 接收 JSON-RPC 请求；配置时将 URL 填为 `/sse`，请求头按

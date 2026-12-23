@@ -57,7 +57,8 @@ type Worker struct {
 	model           string
 	workDir         string
 	proxyAddr       string
-	proxyCACert     string            // recording proxy's CA cert path (for WebFetch HTTPS verify)
+	proxyCACert     string // recording proxy's CA cert path (for WebFetch HTTPS verify)
+	taskProxyFn     func(taskID int64) (addr, caCert string)
 	webSearch       WebSearchOpts     // web_search tool backend selection (off by default)
 	tx              *transcript.Store // raw LLM conversation persistence (nil = off)
 	window          int               // context window in tokens (for compaction)
@@ -85,6 +86,7 @@ type Worker struct {
 	// maxTokensFn resolves the per-reply output cap in tokens, on the same
 	// per-run basis. nil or 0 = send no cap and let the endpoint decide.
 	maxTokensFn func() int
+	intranetFn  func(taskID int64) bool
 }
 
 // WorkerSessionID returns the stable transcript key used by a worker intent.
@@ -188,6 +190,27 @@ func (w *Worker) compactionWindow() int {
 // that MITM proxy. Empty addr disables the hint.
 func (w *Worker) SetProxy(addr, caCert string) { w.proxyAddr, w.proxyCACert = addr, caCert }
 
+// SetTaskProxyResolver installs the per-task MITM resolver. Empty result falls back to SetProxy.
+func (w *Worker) SetTaskProxyResolver(fn func(taskID int64) (addr, caCert string)) {
+	w.taskProxyFn = fn
+}
+
+func (w *Worker) proxyForTask(taskID int64) (addr, caCert string) {
+	if w.taskProxyFn != nil {
+		if a, c := w.taskProxyFn(taskID); a != "" {
+			return a, c
+		}
+	}
+	return w.proxyAddr, w.proxyCACert
+}
+
+// SetIntranetResolver switches the worker prompt to the intranet variant when true.
+func (w *Worker) SetIntranetResolver(fn func(taskID int64) bool) { w.intranetFn = fn }
+
+func (w *Worker) intranetForTask(taskID int64) bool {
+	return w.intranetFn != nil && w.intranetFn(taskID)
+}
+
 // SetWebSearch selects the web_search backend for this worker (off by default).
 func (w *Worker) SetWebSearch(o WebSearchOpts) { w.webSearch = o }
 
@@ -285,12 +308,41 @@ func ensureRunDir(base string, taskID, intentID int64) string {
 // cmdOutDir is the SDK large-tool-output spill dir under an agent's run dir.
 func cmdOutDir(dir string) string { return filepath.Join(dir, "cmd-output") }
 
-func workerSystem(proxyAddr, caCert, dataDir, runDir string) string {
+// workerFootholdBlock is a code-owned block appended to every worker system
+// prompt: the path from confirmed command execution to a platform-registered
+// session. It lives here (not in the editable DB body) because the session /
+// tunnel tooling is wired by the server and the chain must exist regardless of
+// how the DB body is edited. See also workerIntranetTail, which applies once a
+// session or tunnel exists.
+func workerFootholdBlock() string {
+	return `
+
+**立足点链路（确认命令执行之后）**:
+- 确认了命令执行(命令注入 / RCE / 反序列化等)只是拿到了【回显】,不等于立足点。标准链:确认执行 → generate_webshell 生成马体 → 经当前执行通道或文件上传写到目标可访问的 Web 路径 → register_session 登记为平台会话 → 得到 session_id 后才算【立足点完成】。
+- register_session 返回 session_id 之前,不要把 Bash 回显、命令执行的 id/whoami 输出、或交互式终端(shell_open / shell_list)当成立足点已登记;这些只写进 fact 的 evidence。
+- 无法写文件(只读执行、无上传点)时不要硬编会话:用 record_fact 记一条 observed 事实(执行能力 + 为何无法落地),交规划者决定下一步。
+- 登记成功后,后续对目标的操作优先走 session_exec / session_read / session_write;要访问内网走 tunnel_deploy,不要用裸 Bash 从平台侧直连内网。
+`
+}
+
+// workerIntranetTail applies once a task has a live session or tunnel.
+const workerIntranetTail = `
+
+**内网期纪律**:
+- 被动优先:新方向先用 session_recon 只读命令包拿信息,被动不够再考虑主动慢扫。
+- 新网段先审批:侦察发现的新网段先登记 pending_scope,批准前不得对其主动探测或发包。
+- 隧道进出:出立足点的网络访问走 tunnel_deploy 四件套,不要从平台侧盲目直连内网。
+- suo5 落盘位置:suo5 默认把 payload 写到会话 cwd 并按 webshell 同目录 URL 访问;若本会话不是真实 webshell 文件(如 SSTI 动态路由)或写入后 URL 返回 404,先用 session_exec 找到 Web 根目录,再 tunnel_deploy 时传 payload_dir=<目标侧目录> 与 payload_url=<可访问 URL>,不要重复用默认路径重试。
+- 动静控制:经会话执行的命令注意目标侧日志、进程和网络留痕。
+`
+
+func workerSystem(proxyAddr, caCert, dataDir, runDir string, intranet bool) string {
 	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
-	// caCert is present only when the recording MITM is on, which is exactly when
-	// the traffic_* tools are registered — so it gates the traffic-tool note.
-	// Optional finding guidance is added for every role after tool resolution.
-	return body + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir)
+	tail := ""
+	if intranet {
+		tail = workerIntranetTail
+	}
+	return body + workerFootholdBlock() + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir) + tail
 }
 
 // renderIntentTask formats the claimed intent for the worker's launch USER message:
@@ -389,11 +441,10 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// worker 有。仅【全局态势 overview】留在启动 user 消息里——它可降级、容忍 stale，压掉无碍。
 	// 本次意图的专属工作目录 <workDir>/tasks/<taskID>/i<intentID>，引擎侧先建好。
 	runDir := ensureRunDir(w.workDir, taskID, intent.ID)
-	// The run-wide intent is not the current tool action. Do not forward it or
-	// inherit a parent run's background into the action reviewer.
+	proxyAddr, proxyCA := w.proxyForTask(taskID)
 	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
 	overview := renderWorkerGraphOverview(tsx.graphOverviewData())
-	sysBody := workerSystem(w.proxyAddr, w.proxyCACert, w.workDir, runDir)
+	sysBody := workerSystem(proxyAddr, proxyCA, w.workDir, runDir, w.intranetForTask(taskID))
 	if w.wantConstraints() {
 		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,worker 执行时严格遵守
 	}
@@ -437,8 +488,8 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		// WebFetch 走记录代理，其 HTTP 与 curl 一样被留痕；载入代理 CA 让经 MITM
 		// 重签的 HTTPS 证书能【正常校验通过】（而非关掉校验）。proxy 空则直连。
 		EnableWebFetch: true,
-		WebFetchProxy:  w.proxyAddr,
-		WebFetchCACert: w.proxyCACert,
+		WebFetchProxy:  proxyAddr,
+		WebFetchCACert: proxyCA,
 		// 联网搜索(可选)。ddgs 无需 key；brave-free 需 BraveKey；tavily 需 TavilyKey。
 		// WebSearchProxy 是独立的出口代理(http/https/socks5)，与记录流量的 MITM 代理无关；空则直连。
 		EnableWebSearch:       w.webSearch.Enabled,
@@ -450,7 +501,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		DeepSeekSearchModel:   w.webSearch.DeepSeekModel,
 		WebSearchProxy:        w.webSearch.Proxy,
 		// Bash 子命令的 HTTP 默认走记录代理 + 信任其 CA（工具无需 -x/-k）。
-		BashEnv:    proxyEnv(w.proxyAddr, w.proxyCACert),
+		BashEnv:    proxyEnv(proxyAddr, proxyCA),
 		WorkingDir: runDir,
 		MaxTurns:   w.maxTurns, // 0 = unlimited (configurable in agent management)
 		// 墙钟预算,轮边界判,不打断半路;0 = 不限。有任务级 deadline 时夹逼到 min(自身预算,

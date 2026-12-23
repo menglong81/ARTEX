@@ -30,6 +30,7 @@ const ZERO_POLICY: LLMRetryPolicy = {
   ...ZERO_OVERRIDE,
   breaker: ZERO_RULE,
   intent: ZERO_RULE,
+  error_rules: [],
 };
 
 type LayerMeta = {
@@ -323,6 +324,37 @@ export function RetryPolicyPanel() {
         {(Object.keys(RETRY_LAYERS) as LayerKey[]).map((k) => (
           <RetryRuleFields key={k} layer={k} idPrefix="gl" value={policy[k]} onChange={set(k)} />
         ))}
+      </div>
+
+      <div className="rounded-lg border p-3">
+        <Label className="text-sm">HTTP 错误策略</Label>
+        <p className="mt-1 text-muted-foreground text-xs">
+          每行一条：状态码或状态族（402 / 4xx）、动作（retry_same / failover / reject）、可选 hard。留空则沿用内置分类。
+        </p>
+        <textarea
+          className="mt-2 min-h-24 w-full rounded-md border bg-background p-2 font-mono text-xs"
+          value={(policy.error_rules ?? [])
+            .map((rule) => `${rule.status} ${rule.action}${rule.hard_failure ? " hard" : ""}`)
+            .join("\n")}
+          onChange={(e) => {
+            const error_rules = e.target.value
+              .split("\n")
+              .map((line) => line.trim())
+              .filter(Boolean)
+              .map((line) => {
+                const [status, action, hard] = line.split(/\s+/);
+                return {
+                  status,
+                  action: (action === "retry_same" || action === "reject" ? action : "failover") as
+                    | "retry_same"
+                    | "failover"
+                    | "reject",
+                  hard_failure: hard === "hard",
+                };
+              });
+            setPolicy((p) => ({ ...p, error_rules }));
+          }}
+        />
       </div>
 
       <div className="flex gap-2">

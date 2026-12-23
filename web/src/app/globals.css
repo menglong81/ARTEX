@@ -282,3 +282,16 @@ html {
     -webkit-print-color-adjust: exact;
   }
 }
+
+
+.brand-art {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background:
+    radial-gradient(78% 62% at 22% 12%, rgb(43 230 142 / 0.28) 0%, rgb(43 230 142 / 0) 62%),
+    radial-gradient(64% 54% at 86% 22%, rgb(10 154 94 / 0.34) 0%, rgb(10 154 94 / 0) 64%),
+    radial-gradient(88% 70% at 66% 88%, rgb(8 122 74 / 0.4) 0%, rgb(8 122 74 / 0) 66%),
+    radial-gradient(58% 46% at 10% 82%, rgb(164 243 204 / 0.14) 0%, rgb(164 243 204 / 0) 60%),
+    linear-gradient(158deg, #05150f 0%, #030a07 54%, #020604 100%);
+}

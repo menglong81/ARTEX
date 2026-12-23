@@ -18,9 +18,10 @@ import (
 //   ④ 等在跑 worker drain(受 grace) → ⑤ 终局一轮 planner 判定 → ⑥ 定终态(带守卫)
 
 const (
-	settleDrainGrace     = 90 * time.Second // 等在跑 worker 优雅收尾的上限;超过则硬 cancel
-	deadlinePollInterval = 2 * time.Second  // deadline 未盖章/LLM 未就绪时的轮询间隔
-	deadlineMaxSleep     = 30 * time.Second // 单次最长睡眠(便于周期复查终态)
+	settleDrainGrace      = 90 * time.Second // 等在跑 worker 优雅收尾的上限;超过则硬 cancel
+	deadlinePollInterval  = 2 * time.Second  // deadline 未盖章/LLM 未就绪时的轮询间隔
+	freezeDetectThreshold = 60 * time.Second // 实际睡眠超计划睡眠该阈值才判定为冻结/挂起
+	deadlineMaxSleep      = 30 * time.Second // 单次最长睡眠(便于周期复查终态)
 )
 
 // ---------- settling 状态 ----------
@@ -148,35 +149,69 @@ func (e *Engine) startDeadlineCoordinator(ctx context.Context, t *Task) {
 
 // deadlineCoordinator waits until the task's absolute deadline, then runs the settle
 // sequence. Absolute wall-clock: it keeps counting through pauses.
+func detectFreeze(planned, actual time.Duration) time.Duration {
+	overshoot := actual - planned
+	if overshoot < freezeDetectThreshold {
+		return 0
+	}
+	return overshoot
+}
+
+func (e *Engine) extendDeadline(taskID string, shift time.Duration) {
+	secs := int64(shift / time.Second)
+	if secs <= 0 {
+		return
+	}
+	for {
+		v, ok := e.deadline.Load(taskID)
+		if !ok {
+			return
+		}
+		old := v.(int64)
+		if e.deadline.CompareAndSwap(taskID, old, old+secs) {
+			log.Printf("[deadline] WARN task %s 检测到冻结 %s,deadline 顺延至 %s",
+				taskID, (time.Duration(secs) * time.Second).String(),
+				time.Unix(old+secs, 0).Format("2006-01-02 15:04:05"))
+			return
+		}
+	}
+}
+
 func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
+	planned := time.Duration(0)
+	lastWake := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		default:
 		}
+		if shift := detectFreeze(planned, time.Since(lastWake)); shift > 0 {
+			e.extendDeadline(t.ID, shift)
+		}
 		if isTerminalStatus(e.m.TaskStatus(t.ID)) {
-			return // already finished (goals met / failed) — nothing to time out
+			return
 		}
 		dl := e.taskDeadline(t)
+		var nap time.Duration
 		if dl <= 0 {
-			if sleepCtx(ctx, deadlinePollInterval) { // not yet stamped (task hasn't really run)
+			nap = deadlinePollInterval
+		} else {
+			remaining := time.Until(time.Unix(dl, 0))
+			if remaining <= 0 {
+				e.settleTask(ctx, t)
 				return
 			}
-			continue
-		}
-		if remaining := time.Until(time.Unix(dl, 0)); remaining > 0 {
-			nap := remaining
+			nap = remaining
 			if nap > deadlineMaxSleep {
 				nap = deadlineMaxSleep
 			}
-			if sleepCtx(ctx, nap) {
-				return
-			}
-			continue
 		}
-		e.settleTask(ctx, t)
-		return
+		planned = nap
+		lastWake = time.Now()
+		if sleepCtx(ctx, nap) {
+			return
+		}
 	}
 }
 

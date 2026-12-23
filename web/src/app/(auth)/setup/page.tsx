@@ -62,14 +62,9 @@ export default function SetupPage() {
   return (
     <div className="flex h-dvh">
       {/* Left panel */}
-      <div className="hidden flex-col items-center justify-center bg-primary p-12 text-center lg:flex lg:w-1/3">
-        <div className="relative flex items-center justify-center">
-          <div className="absolute size-80 rounded-full border border-primary-foreground/10" />
-          <div className="absolute size-60 rounded-full border border-primary-foreground/15" />
-          <div className="absolute size-40 rounded-full border border-primary-foreground/20" />
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="ARTEX" width={160} height={160} className="relative brightness-0 invert" />
-        </div>
+      <div className="brand-art hidden flex-col items-center justify-center p-12 text-center text-white lg:flex lg:w-1/3">
+        <img src="/brand/app-icon-dark-128.png" alt="" width={96} height={96} className="mb-4" />
+        <p className="text-3xl font-semibold tracking-tight">0xE<span className="font-normal text-white/60">.ai</span></p>
       </div>
 
       {/* Right panel */}
@@ -80,7 +75,7 @@ export default function SetupPage() {
             <p className="mx-auto max-w-xl text-muted-foreground">
               {unavailable
                 ? "后端或数据库暂时不可用。为避免覆盖实例上已有的密码，初始化入口已临时关闭——请恢复服务后重试。"
-                : "首次使用 ARTEX，请为账户设置一个登录密码（至少 8 位）"}
+                : "首次使用 0xE，请为账户设置一个登录密码（至少 8 位）"}
             </p>
           </div>
           {unavailable ? (

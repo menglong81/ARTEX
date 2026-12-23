@@ -26,8 +26,11 @@ type Database struct {
 
 // Config is the on-disk config file shape.
 type Config struct {
-	Database Database `json:"database"`
-	SkillDir string   `json:"skill_dir"`
+	Database           Database `json:"database"`
+	SkillDir           string   `json:"skill_dir"`
+	CallbackAddr       string   `json:"callback_addr"`
+	TunnelPortRange    string   `json:"tunnel_port_range"`
+	TaskProxyPortRange string   `json:"task_proxy_port_range"`
 }
 
 // BaseDir is the directory that anchors all runtime artifacts (config.json and
@@ -175,6 +178,46 @@ func (d Database) buildDSN() string {
 	}
 	u.RawQuery = url.Values{"sslmode": {ssl}}.Encode()
 	return u.String()
+}
+
+// CallbackAddr resolves the platform callback address.
+// Precedence: env ARTEX_CALLBACK_ADDR > config callback_addr.
+func CallbackAddr() string {
+	if v := strings.TrimSpace(os.Getenv("ARTEX_CALLBACK_ADDR")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(Load().CallbackAddr)
+}
+
+// TunnelPortRange resolves the tunnel listen-port pool ("min-max").
+// Precedence: env ARTEX_TUNNEL_PORT_RANGE > config > "20000-21000".
+func TunnelPortRange() string {
+	if v := strings.TrimSpace(os.Getenv("ARTEX_TUNNEL_PORT_RANGE")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(Load().TunnelPortRange); v != "" {
+		return v
+	}
+	return "20000-21000"
+}
+
+// TaskProxyEnabled reports whether per-task MITM instances are on.
+// Default on; ARTEX_TASK_PROXY=off/0/false disables them.
+func TaskProxyEnabled() bool {
+	v := strings.TrimSpace(os.Getenv("ARTEX_TASK_PROXY"))
+	return !(strings.EqualFold(v, "off") || v == "0" || strings.EqualFold(v, "false"))
+}
+
+// TaskProxyPortRange resolves the per-task MITM port pool.
+// Precedence: env ARTEX_TASK_PROXY_PORT_RANGE > config > "21100-21199".
+func TaskProxyPortRange() string {
+	if v := strings.TrimSpace(os.Getenv("ARTEX_TASK_PROXY_PORT_RANGE")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(Load().TaskProxyPortRange); v != "" {
+		return v
+	}
+	return "21100-21199"
 }
 
 // String is a redacted view of the resolved DSN (password masked) for logging.

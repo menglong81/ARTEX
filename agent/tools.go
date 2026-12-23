@@ -107,7 +107,26 @@ type ToolSet struct {
 	// the planner having to spot it folded into the graph overview. Wired for the main
 	// agent + cross-task orchestration; nil elsewhere → falls back to the bare notify.
 	notifyHint func(texts []string)
+	// goalAccept, if set, reports whether a ledger-checked acceptance kind
+	// (GoalAcceptSession / GoalAcceptTunnel) is currently satisfied for THIS task.
+	// Wired by the server from the session / tunnel stores; nil ⇒ the check is
+	// unavailable and a goal carrying `accept` cannot be marked met (fail closed:
+	// the alternative is trusting the planner's prose, which is what this guards).
+	goalAccept func(taskID int64, accept string) (ok bool, detail string)
 }
+
+// SetGoalAccept wires the ledger-acceptance probe (see ToolSet.goalAccept).
+func (t *ToolSet) SetGoalAccept(fn func(taskID int64, accept string) (bool, string)) {
+	t.goalAccept = fn
+}
+
+// GoalAcceptProbe is the package-level ledger probe applied to every ToolSet
+// that has a task context (planner, main agent). The server sets it once at
+// assembly from the session / tunnel stores; nil ⇒ ledger-checked goals cannot
+// be marked met (fail closed, see ToolSet.goalAccept). A package var rather
+// than a constructor argument because ToolSets are built inside the agent
+// package (planner loop) where the server's stores are not reachable.
+var GoalAcceptProbe func(taskID int64, accept string) (ok bool, detail string)
 
 // SetNotifyGoal wires the goal-add trigger callback (see ToolSet.notifyGoal). Set only
 // by the main-agent chat, so runtime-added goals are announced to the planner by name.
@@ -359,7 +378,11 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	for _, g := range goals {
 		var p map[string]any
 		_ = json.Unmarshal(g.Payload, &p)
-		gsum = append(gsum, map[string]any{"id": g.ID, "state": g.State, "text": p["text"]})
+		gs := map[string]any{"id": g.ID, "state": g.State, "text": p["text"]}
+		if acc, enforced := effectiveGoalAccept(g.Payload); enforced {
+			gs["accept"] = acc // ledger-checked goal (explicit or inferred): surfaced so the planner knows the rule
+		}
+		gsum = append(gsum, gs)
 	}
 	out["goals"] = gsum
 	// hints: 人类/主 agent 通过 add_hint 挂上图的战略提示；folded in so the
@@ -1180,6 +1203,27 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			if err != nil || evidenceNode == nil || (evidenceNode.Kind != db.KindFact && evidenceNode.Kind != db.KindFinding) {
 				return actool.Errorf("evidence_id 必须是本任务或直接关联任务的事实/漏洞节点"), nil
 			}
+			// Ledger-checked acceptance: a goal that declares accept=session_alive /
+			// tunnel_alive may only be marked met when the platform's own session /
+			// tunnel records say so. The evidence node stays required (it carries
+			// the PoC), but it is not sufficient on its own. A goal whose TEXT
+			// marks it as a foothold / intranet goal is enforced the same way even
+			// without the field — the decomposer or a human may have omitted it.
+			if acc, _ := effectiveGoalAccept(goalNode.Payload); acc != "" {
+				probe := t.goalAccept
+				if probe == nil {
+					probe = GoalAcceptProbe
+				}
+				if probe == nil {
+					return actool.Errorf(fmt.Sprintf("目标要求 %s，但当前无法核对平台台账（会话/隧道存储未启用），不能标记 met", acc)), nil
+				}
+				ok, detail := probe(t.taskID, acc)
+				if !ok {
+					return actool.Errorf(fmt.Sprintf(
+						"目标要求 %s，平台台账核对未通过：%s。命令回显、内网端口可达、交互式终端(shell_open/shell_list)都不算满足条件；请先完成 register_session / tunnel_deploy 再 prove_goal。若本目标其实不是立足点/隧道类目标（被文本关键词误判），请用 set_goals 重新登记一个措辞不含「立足点/会话/隧道/内网」的目标，再把证据指向新目标",
+						acc, detail)), nil
+				}
+			}
 			_ = t.ts.Link(ev, db.RelProves, goal)
 			_ = t.ts.SetNodeState(goal, "met")
 			// 每标记一个目标 met，就检查本任务是否【所有目标】都已 met；若是，自动判定
@@ -1441,6 +1485,7 @@ func (t *ToolSet) addOneHint(it hintItem) (int64, error) {
 type goalItem struct {
 	Text      string `json:"text"`
 	VulnClass string `json:"vulnclass"`
+	Accept    string `json:"accept"` // optional: session_alive | tunnel_alive (see GoalAccept*)
 }
 
 // addOneGoal 挂一条 goal 节点(open)到探索图:连到任务根(origin fact,rel spawns)。
@@ -1454,6 +1499,9 @@ func (t *ToolSet) addOneGoal(it goalItem) (int64, error) {
 	payload := map[string]any{"text": text}
 	if vc := strings.TrimSpace(it.VulnClass); vc != "" {
 		payload["vulnclass"] = vc
+	}
+	if acc := strings.TrimSpace(it.Accept); acc == GoalAcceptSession || acc == GoalAcceptTunnel {
+		payload["accept"] = acc
 	}
 	origin := t.worker
 	if origin == "" {
@@ -1475,11 +1523,13 @@ func (t *ToolSet) setGoals() actool.CoreTool {
 	return writeTool("set_goals",
 		"给【本任务】新增探索目标(goal)。目标=最终可交付/可核验的结果,不是攻击步骤或侦察动作。\n"+
 			"★优先批量:多个目标放进 goals 数组一次提交,返回 ids 与之等长同序(失败项 id=0,详情见 errors)。单条则省略 goals 直接给顶层 text。\n"+
-			"vulnclass 可选:对应漏洞类(如 SQLi/IDOR),业务逻辑类目标留空。目标是否达成由系统判定标记 met,本工具只负责新增。",
+			"vulnclass 可选:对应漏洞类(如 SQLi/IDOR),业务逻辑类目标留空。目标是否达成由系统判定标记 met,本工具只负责新增。\n"+
+			"accept 可选、仅用于「立足点会话」「内网隧道」两类最终结果:session_alive(本任务登记了存活的平台会话)/ tunnel_alive(本任务建立了存活的隧道)。带 accept 的目标由系统按台账验收,命令回显、端口可达、交互式终端都不算。",
 		obj(map[string]any{
-			"goals":     map[string]any{"type": "array", "description": "【优先用这个】要新增的目标数组,按顺序处理。每个元素:text(必填,一个独立可验证的最终目标)+ vulnclass(可选)。返回 ids 与本数组等长、同序。", "items": map[string]any{"type": "object"}},
+			"goals":     map[string]any{"type": "array", "description": "【优先用这个】要新增的目标数组,按顺序处理。每个元素:text(必填,一个独立可验证的最终目标)+ vulnclass(可选)+ accept(可选,仅立足点/隧道类目标)。返回 ids 与本数组等长、同序。", "items": map[string]any{"type": "object"}},
 			"text":      str("[单条] 一个独立可验证的最终目标"),
 			"vulnclass": str("[单条] 对应漏洞类(若明确),如 SQLi/IDOR;业务逻辑目标可留空"),
+			"accept":    str("[单条] 验收类型,仅立足点/隧道类目标填:session_alive / tunnel_alive;其他目标留空"),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.ts == nil {
