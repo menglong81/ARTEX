@@ -15,10 +15,8 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// handoffHostIP 确定立足点主机 IP:优先 host_asset_id 指向的资产(资产带解析后
-// 的 IP),回落会话 URL 的 IP 字面量 host。两者都没有 → ""。
 func (s *Server) handoffHostIP(rec *db.SessionRecord) string {
-	if rec.HostAssetID > 0 && s.m.Assets() != nil {
+	if rec.HostAssetID > 0 && s.m != nil && s.m.Assets() != nil {
 		if assets, err := s.m.Assets().GetByIDs([]int64{rec.HostAssetID}); err == nil {
 			for _, a := range assets {
 				if a.IP != "" {
@@ -27,9 +25,16 @@ func (s *Server) handoffHostIP(rec *db.SessionRecord) string {
 			}
 		}
 	}
+	host := ""
 	if u, err := url.Parse(rec.URL); err == nil {
-		if h := u.Hostname(); net.ParseIP(h) != nil {
-			return h
+		host = u.Hostname()
+		if net.ParseIP(host) != nil {
+			return host
+		}
+	}
+	if host != "" && s.m != nil && s.m.Assets() != nil {
+		if ip, err := s.m.Assets().IPForHost(host); err == nil && ip != "" {
+			return ip
 		}
 	}
 	return ""
@@ -96,7 +101,7 @@ func (s *Server) sessionHandoff(w http.ResponseWriter, r *http.Request) {
 	}
 	hostIP := s.handoffHostIP(rec)
 	if hostIP == "" {
-		writeErr(w, 400, "无法确定立足点主机 IP(host_asset 无 IP 且会话 URL 非 IP 字面量)")
+		writeErr(w, 400, "无法确定立足点主机 IP")
 		return
 	}
 	as := s.m.Assets()

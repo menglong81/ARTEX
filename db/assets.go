@@ -1371,6 +1371,29 @@ const assetSelectCols = `SELECT id, type, company_id, array_to_json(task_ids)::t
        honeypot_score, COALESCE(honeypot_evidence,'')
 FROM assets`
 
+// IPForHost returns a known IP for host from assets that already store one.
+// subdomain rows win over service rows; empty string means none is recorded.
+func (s *AssetStore) IPForHost(host string) (string, error) {
+	host = DomainKey(host)
+	if host == "" {
+		return "", nil
+	}
+	var ip string
+	err := s.db.QueryRow(`
+SELECT ip FROM assets
+WHERE domain = $1 AND COALESCE(ip,'') <> ''
+ORDER BY CASE type
+  WHEN 'subdomain' THEN 0
+  WHEN 'service' THEN 1
+  ELSE 2
+END, id
+LIMIT 1`, host).Scan(&ip)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return ip, err
+}
+
 // GetByIDs returns assets with the given ids (order preserved by id array order).
 func (s *AssetStore) GetByIDs(ids []int64) ([]*Asset, error) {
 	if len(ids) == 0 {
