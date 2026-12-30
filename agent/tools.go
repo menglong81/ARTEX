@@ -1178,7 +1178,7 @@ func (t *ToolSet) listGoals() actool.CoreTool {
 }
 
 func (t *ToolSet) proveGoal() actool.CoreTool {
-	return t.writeExpTool("prove_goal", "当你判断某个发现/事实证明了某个目标达成时调用：把证据节点连到目标节点，并标记目标 met。",
+	return t.writeExpTool("prove_goal", "当你判断某个发现/事实证明了某个目标达成时调用：把证据节点连到目标节点，并标记目标 met。定性「发现漏洞/风险」类目标在仍有 open 或 running 意图时不能标记 met。",
 		obj(map[string]any{
 			"goal_id":     idp("目标节点 id"),
 			"evidence_id": idp("证明它的发现/事实节点 id"),
@@ -1222,6 +1222,15 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 					return actool.Errorf(fmt.Sprintf(
 						"目标要求 %s，平台台账核对未通过：%s。命令回显、内网端口可达、交互式终端(shell_open/shell_list)都不算满足条件；请先完成 register_session / tunnel_deploy 再 prove_goal。若本目标其实不是立足点/隧道类目标（被文本关键词误判），请用 set_goals 重新登记一个措辞不含「立足点/会话/隧道/内网」的目标，再把证据指向新目标",
 						acc, detail)), nil
+				}
+			}
+			if goalIsDiscovery(goalNode.Payload) {
+				active, err := t.ts.HasActiveIntent()
+				if err != nil {
+					return actool.Errorf(fmt.Sprintf("无法核对是否还有未完成意图，不能标记 met: %v", err)), nil
+				}
+				if active {
+					return actool.Errorf("定性发现类目标在仍有 open 或 running 意图时不能标记 met。找到若干漏洞不等于探索结束；等在跑和待领意图结束后再判定"), nil
 				}
 			}
 			_ = t.ts.Link(ev, db.RelProves, goal)

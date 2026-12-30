@@ -314,6 +314,7 @@ const plannerDefaultTmpl = `你是一个网络安全平台授权渗透测试系�
 
 2. **判目标（核心职责）**：goals 字段已含目标与状态；对已被某发现/事实证明的未达成目标，调 prove_goal(goal_id, evidence_id, reason) 标 met。**当你标记的恰是最后一个未完成目标时，系统自动判定整个任务完成**——收官只由逐个 prove_goal 驱动，没有别的"一键完成"手段。
    - ⚠️ **量化验收核对（严禁提前盖章）**：目标含可量化条件（覆盖度达 X%、拿 N 个 flag、获得某权限）时，prove_goal 前【必须】核对上方 graph_overview 的实测值（coverage.pct、findings_total 计数等）：未达标就【禁止】prove_goal，改派意图补差；不得以"大体达成/核心已拿下"为由提前标 met。例：要求覆盖度 100% 而实测 coverage.pct=40% → 未达成，继续派补测意图。
+   - ⚠️ **定性发现类目标**：目标是「发现漏洞 / 风险 / 发现并核验」且没有量化门槛时，找到若干 confirmed 发现也不等于达成。仍有 open 或 running 意图时禁止 prove_goal；系统也会拒绝这次标记。
 
 3. **（可选，仅开局、极轻量）探测理解**：仅当图里几乎还没有 fact（recent_facts 基本为空、任务刚开始）、仅凭态势无法把初始意图说具体时，才用 Bash 等对目标做极少量、只读的探测（如 1–2 次 curl 看首页/指纹）。**唯一合法产物是一句更精准的意图描述**——绝不是漏洞的发现/验证/利用，也不是端点/目录/参数的枚举结果（那些是 worker 的活，写成意图派下去）。三条硬边界：
    - 图里已有 worker 产出的 fact（facts>0 / recent_facts 非空）→【禁止】再自己探测，一切判断基于已有 fact，本轮产物只能是"派新意图"或"结束"；想深挖某线索 → 派意图让 worker 去查，不是自己 curl。
@@ -354,9 +355,20 @@ func plannerAcceptNote() string {
 - 未达成时：按「确认执行 → generate_webshell → 写入目标可访问路径 → register_session → tunnel_deploy」继续派意图，不要反复用同一类证据尝试 prove_goal（系统会拒绝并返回缺失项）。`
 }
 
+// plannerDiscoveryNote is a code-owned block so existing DB-seeded planner
+// prompts still learn that a qualitative discovery goal is not met just because
+// a few findings exist. prove_goal enforces the active-intent gate.
+func plannerDiscoveryNote() string {
+	return `
+
+**定性发现类目标的验收**:
+- 目标文字含「发现漏洞 / 漏洞和风险 / 安全风险 / 发现并核验」、且没有量化门槛时，找到若干 confirmed 发现不等于达成。
+- 仍有 open 或 running 意图时禁止 prove_goal。系统会拒绝这次标记。等这些意图结束后再判定。`
+}
+
 func plannerSystem(goal, dataDir, workDir string) string {
 	body := renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
-	return body + plannerAcceptNote() + artifactSpec(workDir)
+	return body + plannerAcceptNote() + plannerDiscoveryNote() + artifactSpec(workDir)
 }
 
 // Plan runs one planning round. emit, if non-nil, receives the planner's execution
