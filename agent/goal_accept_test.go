@@ -86,6 +86,7 @@ func TestCodeOwnedNotesAreAppendedToSystemPrompts(t *testing.T) {
 		"accept=tunnel_alive",
 		"shell_open / shell_list",
 		"tunnel_deploy",
+		"定性发现类目标的验收",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("planner system prompt is missing %q", want)
@@ -132,6 +133,22 @@ func TestInferGoalAcceptFromText(t *testing.T) {
 	for text, want := range cases {
 		if got := inferGoalAccept(text); got != want {
 			t.Errorf("inferGoalAccept(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
+
+func TestInferDiscoveryGoalFromText(t *testing.T) {
+	cases := map[string]bool{
+		"发现漏洞和风险": true,
+		"发现并核验 didachuxing.com 与 didapinche.com 资产上存在的漏洞与安全风险（给出可利用性与影响、证据）": true,
+		"确认 SQL 注入": false,
+		"拿到 flag":   false,
+		"登记立足点会话":   false,
+		"":          false,
+	}
+	for text, want := range cases {
+		if got := inferDiscoveryGoal(text); got != want {
+			t.Errorf("inferDiscoveryGoal(%q) = %v, want %v", text, got, want)
 		}
 	}
 }

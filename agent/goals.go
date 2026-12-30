@@ -136,6 +136,34 @@ func effectiveGoalAccept(payload json.RawMessage) (string, bool) {
 	return "", false
 }
 
+// discoveryGoalTerms mark an exploratory "find vulnerabilities / risks" goal.
+// These stay narrow so a specific result goal ("确认 SQL 注入") is not treated
+// as unfinished just because other intents are still running.
+var discoveryGoalTerms = []string{
+	"发现漏洞", "漏洞和风险", "安全风险", "发现并核验",
+}
+
+func inferDiscoveryGoal(text string) bool {
+	t := strings.TrimSpace(text)
+	if t == "" {
+		return false
+	}
+	for _, k := range discoveryGoalTerms {
+		if strings.Contains(t, k) {
+			return true
+		}
+	}
+	return false
+}
+
+func goalIsDiscovery(payload json.RawMessage) bool {
+	var p struct {
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(payload, &p)
+	return inferDiscoveryGoal(p.Text)
+}
+
 // goalsAcceptTail is a code-owned tail (same pattern as goalsScopeTail) that
 // tells the decomposer which goals need a ledger-checked acceptance kind.
 // Only foothold / intranet-reach goals get one; everything else is unchanged.
