@@ -87,16 +87,6 @@ func goalAcceptOf(payload json.RawMessage) string {
 	return ""
 }
 
-// footholdGoalTerms are the phrases that mark a goal as a foothold / intranet
-// goal. They are deliberately narrow: "shell", "execute", "command" and the
-// like appear in ordinary vulnerability goals ("confirm command injection")
-// and must NOT trip the ledger check. A goal whose text contains one of these
-// but carries no `accept` is still checked against the ledger — this is the
-// code-level backstop for a decomposer (or a human) that forgot the field.
-var footholdGoalTerms = []string{
-	"立足点", "会话", "隧道", "进入内网", "内网可达", "访问内网",
-}
-
 // inferGoalAccept returns the acceptance kind implied by a goal's TEXT alone
 // ("" = not a foothold goal). A tunnel phrase wins over a session phrase when
 // both appear, because a tunnel presupposes a session and is the stricter
@@ -111,7 +101,7 @@ func inferGoalAccept(text string) string {
 			return GoalAcceptTunnel
 		}
 	}
-	for _, k := range []string{"立足点", "会话"} {
+	for _, k := range []string{"立足点", "平台会话", "登记会话", "持久会话"} {
 		if strings.Contains(t, k) {
 			return GoalAcceptSession
 		}
