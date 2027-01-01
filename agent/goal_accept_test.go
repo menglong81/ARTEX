@@ -128,6 +128,8 @@ func TestInferGoalAcceptFromText(t *testing.T) {
 		"确认 /api/diag 存在命令注入并回显": "",
 		"获得命令执行能力":               "",
 		"确认 SQL 注入":              "",
+		"登录态/低权会话越权面":           "",
+		"给出 capis.didapinche.com 登录态/低权会话越权面的闭环结论：若任务50 产物中存在可用有效会话凭据或普通用户账号，则用其对其已登记读端点完成只读越权验证并提交结论": "",
 		"":                       "",
 	}
 	for text, want := range cases {
@@ -165,6 +167,7 @@ func TestEffectiveGoalAcceptPrecedence(t *testing.T) {
 		`{"text":"登记立足点会话","accept":"bogus"}`:         {GoalAcceptSession, true}, // bogus field → fall back to text
 		`{"text":"确认命令注入"}`:                           {"", false},
 		`{"text":"确认命令注入","accept":"shell_list"}`:     {"", false},
+		`{"text":"登录态/低权会话越权面"}`:                    {"", false},
 	}
 	for payload, want := range cases {
 		acc, enforced := effectiveGoalAccept([]byte(payload))
