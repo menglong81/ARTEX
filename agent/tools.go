@@ -1220,7 +1220,7 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 				ok, detail := probe(t.taskID, acc)
 				if !ok {
 					return actool.Errorf(fmt.Sprintf(
-						"目标要求 %s，平台台账核对未通过：%s。命令回显、内网端口可达、交互式终端(shell_open/shell_list)都不算满足条件；请先完成 register_session / tunnel_deploy 再 prove_goal。若本目标其实不是立足点/隧道类目标（被文本关键词误判），请用 set_goals 重新登记一个措辞不含「立足点/会话/隧道/内网」的目标，再把证据指向新目标",
+						"目标要求 %s，平台台账核对未通过：%s。命令回显、内网端口可达、交互式终端(shell_open/shell_list)都不算满足条件；请先完成 register_session / tunnel_deploy 再 prove_goal。若本目标其实不是立足点/隧道类目标（被文本关键词误判），请用 set_goals 重新登记一个措辞不含「立足点/平台会话/登记会话/持久会话/隧道/内网」的目标，再把证据指向新目标",
 						acc, detail)), nil
 				}
 			}

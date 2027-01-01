@@ -120,6 +120,7 @@ func TestInferGoalAcceptFromText(t *testing.T) {
 		"登记立足点会话":                GoalAcceptSession,
 		"获得 webshell 并登记为平台会话":   GoalAcceptSession,
 		"在目标上建立持久会话":             GoalAcceptSession,
+		"登记会话并保持存活":              GoalAcceptSession,
 		"建立到内网的隧道":               GoalAcceptTunnel,
 		"让平台能访问内网主机 10.10.30.20": GoalAcceptTunnel,
 		"登记立足点会话，并建立平台可访问内网的隧道":  GoalAcceptTunnel, // tunnel wins: stricter
