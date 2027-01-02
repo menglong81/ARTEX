@@ -233,29 +233,66 @@ func quoteBbotText(s string) string {
 
 // assetItems maps the in-scope events to insert_assets items, using only the
 // typed host, port and url. Intel events are never read here.
+// bbotAssetEvent reports whether an in-scope event maps to an asset the local
+// insert_assets accepts: subdomain, ip, non-HTTP service (port) or HTTP service.
+func bbotAssetEvent(ev bbotEvent) bool {
+	if ev.Host == "" {
+		return false
+	}
+	ip := net.ParseIP(ev.Host) != nil
+	switch {
+	case ev.Type == "DNS_NAME" && !ip:
+		return true
+	case ev.Type == "IP_ADDRESS" && ip:
+		return true
+	case ev.Type == "OPEN_TCP_PORT" && ev.Port > 0:
+		return true
+	case ev.Type == "URL" && ev.URL != "":
+		return true
+	}
+	return false
+}
+
 func (in bbotIngest) assetItems() []assetInputItem {
 	var items []assetInputItem
 	for _, ev := range in.InScope {
-		if ev.Host == "" {
+		if !bbotAssetEvent(ev) {
 			continue
 		}
 		ip := net.ParseIP(ev.Host) != nil
 		switch {
-		case ev.Type == "DNS_NAME" && !ip:
+		case ev.Type == "DNS_NAME":
 			items = append(items, assetInputItem{Type: "subdomain", Domain: ev.Host})
-		case ev.Type == "IP_ADDRESS" && ip:
+		case ev.Type == "IP_ADDRESS":
 			items = append(items, assetInputItem{Type: "ip", IP: ev.Host})
-		case ev.Type == "OPEN_TCP_PORT" && ev.Port > 0:
-			item := assetInputItem{Type: "service", Port: ev.Port}
+		case ev.Type == "OPEN_TCP_PORT":
+			// Local UpsertOtherService requires a non-empty service_name. The bbot
+			// port event carries no service name, so record it as unknown rather
+			// than letting every port asset fail validation.
+			item := assetInputItem{Type: "service", Port: ev.Port, ServiceName: "unknown"}
 			if ip {
 				item.IP = ev.Host
 			} else {
 				item.Domain = ev.Host
 			}
 			items = append(items, item)
-		case ev.Type == "URL" && ev.URL != "":
+		case ev.Type == "URL":
 			items = append(items, assetInputItem{Type: "service", URL: ev.URL})
 		}
 	}
 	return items
+}
+
+// nonAssetEvents returns the in-scope events that are not assets (FINDING,
+// VULNERABILITY and any other type). They are recorded as observed facts, never
+// as findings or scope rows: bbot findings are leads that need independent
+// verification.
+func (in bbotIngest) nonAssetEvents() []bbotEvent {
+	var out []bbotEvent
+	for _, ev := range in.InScope {
+		if !bbotAssetEvent(ev) {
+			out = append(out, ev)
+		}
+	}
+	return out
 }

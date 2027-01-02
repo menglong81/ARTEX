@@ -75,8 +75,13 @@ func openIngestOutput(root, rel string, maxBytes int64) (*os.File, error) {
 		if fi.Mode()&os.ModeSymlink != 0 {
 			return nil, errors.New("symlinks are not allowed")
 		}
-		if i == len(parts)-1 && !fi.Mode().IsRegular() {
-			return nil, errors.New("path is not a regular file")
+		if i == len(parts)-1 {
+			if !fi.Mode().IsRegular() {
+				return nil, errors.New("path is not a regular file")
+			}
+			if hardLinked(fi) {
+				return nil, errors.New("hard-linked files are not allowed")
+			}
 		}
 	}
 	f, err := r.Open(clean)

@@ -1361,9 +1361,9 @@ type factItem struct {
 	Detail     string `json:"detail"`
 	Evidence   string `json:"evidence"`   // 一行关键证据（命令+关键输出行），支撑结论、便于事后核对
 	Confidence string `json:"confidence"` // observed（直接看到）| inferred（据现象推断）
-	// Source marks deterministic ingest provenance (e.g. tool_output). The
-	// scanner/bbot parsers set it; record_fact's model-facing schema does not
-	// expose it yet, and recordOneFact simply ignores it when building payload.
+	// Source marks deterministic ingest provenance (e.g. tool_output or
+	// third_party_intel). It is not exposed in record_fact's model-facing schema;
+	// deterministic ingest tools set it and recordOneFact persists it in payload.
 	Source   string            `json:"source,omitempty"`
 	IntentID json.RawMessage   `json:"intent_id"`
 	AssetIDs []json.RawMessage `json:"asset_ids"`
@@ -1384,6 +1384,9 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	}
 	if c := strings.TrimSpace(it.Confidence); c != "" {
 		payload["confidence"] = c
+	}
+	if src := strings.TrimSpace(it.Source); src != "" {
+		payload["source"] = src
 	}
 	intent := pid(it.IntentID)
 	if intent <= 0 {

@@ -250,7 +250,7 @@ func TestScanIngestFfufTruncated(t *testing.T) {
 // losing its neighbours.
 func TestScanIngestJSONLLineLimits(t *testing.T) {
 	t.Parallel()
-	long := `{"template-id":"long","host":"scan-ingest.example.com","pad":"` + strings.Repeat("a", bbotMaxLineBytes) + "\"}\n"
+	long := `{"template-id":"long","host":"scan-ingest.example.com","pad":"` + strings.Repeat("a", scanJSONLineMaxBytes) + "\"}\n"
 	s := parseScan(t, "nuclei-jsonl", nucleiFixture+long+nucleiFixture)
 	if s.Oversized != 1 || s.Skipped != 4 || s.Events != 4 {
 		t.Fatalf("oversized=%d skipped=%d events=%d, want 1, 4, 4", s.Oversized, s.Skipped, s.Events)

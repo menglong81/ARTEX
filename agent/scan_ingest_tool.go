@@ -100,7 +100,9 @@ func (t *ToolSet) runScanIngest(ctx context.Context, in json.RawMessage, tc *act
 				Error string `json:"error"`
 			} `json:"errors"`
 		}
-		_ = json.Unmarshal([]byte(r.Flatten()), &res)
+		if uerr := json.Unmarshal([]byte(r.Flatten()), &res); uerr != nil {
+			return actool.Errorf("insert_assets returned an unreadable result"), nil
+		}
 		out["assets_written"] = len(res.Results)
 		if len(res.Errors) > 0 {
 			var errs []string

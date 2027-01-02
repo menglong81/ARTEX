@@ -103,6 +103,17 @@ func scanURL(raw string) (string, string) {
 // host[:port] as a scanner prints it, and keeps every other byte. It is for
 // the raw values kept in a fact detail: unlike scanURL it never rejects, and a
 // value with no userinfo, or a path with no authority, is returned unchanged.
+// scanURLDisplay returns only scheme://host[:port] for use in fact summaries
+// and notable items. The full URL can contain attacker-controlled path/query
+// text; it stays inside the quoted JSON detail and the typed asset URL only.
+func scanURLDisplay(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "<invalid-url>"
+	}
+	return u.Scheme + "://" + u.Host
+}
+
 func stripUserinfo(raw string) string {
 	start := 0 // the authority follows "scheme://" or "//"; a bare value is all authority
 	if i := strings.Index(raw, "//"); i == 0 || i > 0 && raw[i-1] == ':' && !strings.ContainsAny(raw[:i-1], "/?#@") {
@@ -519,12 +530,17 @@ func (s *scanIngest) addNmapHost(h nmapHost) {
 	s.fact(summary, detail)
 }
 
+// scanJSONLineMaxBytes caps the content of one scanner JSONL line (without the
+// trailing newline). Lines over the cap are skipped and counted.
+const scanJSONLineMaxBytes = 64 << 10
+
 // readJSONLines calls fn with each non-blank line of r, and returns the number
-// of lines skipped for exceeding bbotMaxLineBytes. fn must not keep the line:
-// its buffer is reused by the next read.
+// of lines skipped for exceeding scanJSONLineMaxBytes. fn must not keep the
+// line: its buffer is reused by the next read. The reader buffer carries one
+// extra byte so a line of exactly the cap plus its newline fits.
 func readJSONLines(r io.Reader, fn func(line []byte)) (int, error) {
 	oversized := 0
-	br := bufio.NewReaderSize(r, bbotMaxLineBytes)
+	br := bufio.NewReaderSize(r, scanJSONLineMaxBytes+1)
 	for {
 		line, err := br.ReadSlice('\n')
 		if errors.Is(err, bufio.ErrBufferFull) {
@@ -655,20 +671,22 @@ func (s *scanIngest) addHttpx(line []byte) {
 	}
 	s.Assets = append(s.Assets, item)
 	// The status is a suffix on the notable URL, so it is appended only when the
-	// scanner reported one: "url 0" would read as a measured answer.
-	notable := u
+	// scanner reported one: "url 0" would read as a measured answer. Only the
+	// origin goes in the summary/notable; the full URL stays in the quoted detail.
+	display := scanURLDisplay(u)
+	notable := display
 	if r.StatusCode > 0 {
-		notable = fmt.Sprintf("%s %d", u, r.StatusCode)
+		notable = fmt.Sprintf("%s %d", display, r.StatusCode)
 	}
 	s.note("urls", notable)
-	summary := fmt.Sprintf("httpx: %s responded with status %d", u, r.StatusCode)
+	summary := fmt.Sprintf("httpx: %s responded with status %d", display, r.StatusCode)
 	if r.StatusCode <= 0 {
 		// httpx writes no status when the request produced no response. Saying
 		// "status 0" would read as a measured answer it never gave.
-		summary = fmt.Sprintf("httpx: %s was reported without a response status", u)
+		summary = fmt.Sprintf("httpx: %s was reported without a response status", display)
 	}
 	s.fact(summary,
-		map[string]any{"title": r.Title, "tech": r.Tech, "webserver": r.Webserver, "content_length": r.ContentLength,
+		map[string]any{"url": u, "title": r.Title, "tech": r.Tech, "webserver": r.Webserver, "content_length": r.ContentLength,
 			"host": stripUserinfo(r.Host), "ip": item.IP, "tls": r.TLS})
 }
 
@@ -753,15 +771,16 @@ func (s *scanIngest) addFfuf(raw json.RawMessage) {
 		item.ContentLength = &r.Length
 	}
 	s.Assets = append(s.Assets, item)
-	notable := u
+	display := scanURLDisplay(u)
+	notable := display
 	if r.Status > 0 {
-		notable = fmt.Sprintf("%s %d", u, r.Status)
+		notable = fmt.Sprintf("%s %d", display, r.Status)
 	}
 	s.note("urls", notable)
-	summary := fmt.Sprintf("ffuf: %s returned status %d, %d bytes, %d words, %d lines", u, r.Status, r.Length, r.Words, r.Lines)
+	summary := fmt.Sprintf("ffuf: %s returned status %d, %d bytes, %d words, %d lines", display, r.Status, r.Length, r.Words, r.Lines)
 	if r.Status <= 0 {
-		summary = fmt.Sprintf("ffuf: %s matched without a response status (%d bytes, %d words, %d lines)", u, r.Length, r.Words, r.Lines)
+		summary = fmt.Sprintf("ffuf: %s matched without a response status (%d bytes, %d words, %d lines)", display, r.Length, r.Words, r.Lines)
 	}
 	s.fact(summary,
-		map[string]any{"input": r.Input, "redirectlocation": stripUserinfo(r.Redirect)})
+		map[string]any{"url": u, "input": r.Input, "redirectlocation": stripUserinfo(r.Redirect)})
 }

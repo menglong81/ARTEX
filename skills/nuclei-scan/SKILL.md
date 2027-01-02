@@ -17,8 +17,7 @@ match. The community templates are **baked into the panel image** at `/opt/nucle
 (pinned, pointed to by `NUCLEI_TEMPLATES_DIR`); nuclei does **not** fetch them at runtime.
 
 Use nuclei for **breadth** over known issues — a wide sweep that says "these template
-signatures fired on this host". Keep the single-purpose tools (httpx, the HTTP custom tool,
-curl in Bash) when you need exact control over one request, and use `bbot-recon` for
+signatures fired on this host". Keep the single-purpose tools (httpx, curl in Bash) when you need exact control over one request, and use `bbot-recon` for
 discovery. nuclei tells you *where to look*; it does not confirm a vulnerability.
 
 ---
@@ -30,7 +29,7 @@ discovery. nuclei tells you *where to look*; it does not confirm a vulnerability
    A match on an out-of-scope host is intel, never a finding and never auto-scoped.
 2. **Program policy first — nuclei is active and loud.** Read the program rules, then choose:
    - **Scanner ban, "no automated scanning", or a rate limit you cannot honor** → **do not run
-     nuclei.** Fall back to targeted single checks (httpx, HTTP custom tool, manual curl) or
+     nuclei.** Fall back to targeted single checks (httpx, curl in Bash) or
      passive `bbot-recon` Mode P. Record the decision as a fact.
    - **Active scanning allowed** → use the **safe profile** (below): medium severity and up,
      dangerous tags excluded, OOB off, rate-limited.
@@ -124,7 +123,7 @@ A template firing is **not** a confirmed vulnerability. Follow this evidence dis
 
 1. Treat each ingested result as a **lead** fact, not a conclusion.
 2. **Reproduce it independently** against the same in-scope host, through the recording proxy
-   (HTTP custom tool or `curl` in Bash), with your own request, and **measure impact**. Drop
+   (`curl` in Bash), with your own request, and **measure impact**. Drop
    the template false-positives — version-banner guesses, matches behind a 401/403, info-only
    signatures, out-of-scope hosts — and record why.
 3. Only a reproduced, in-scope, **impactful** issue becomes a `report_finding`
