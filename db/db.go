@@ -356,6 +356,15 @@ var builtinSkillVisibility = map[string][]string{
 	"chains-pivot":                {"auto", "pentest", "worker"},
 	"chains-ad":                   {"auto", "pentest", "worker"},
 	"chains-priv":                 {"auto", "pentest", "worker"},
+	// Recon/scan skills ported from BaaRai (step 1 migration): visible to the
+	// same default agents as the other hunt playbooks. Insert-if-absent keeps
+	// an operator's later per-agent toggle-off intact.
+	"api-security":    {"auto", "pentest", "worker"},
+	"ai-app-security": {"auto", "pentest", "worker"},
+	"patch-diff":      {"auto", "pentest", "worker"},
+	"codeaudit":       {"auto", "pentest", "worker"},
+	"nuclei-scan":     {"auto", "pentest", "worker"},
+	"bbot-recon":      {"auto", "pentest", "worker"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default
