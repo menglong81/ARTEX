@@ -4,11 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	actool "github.com/Autumn-27/norma/tool"
 )
 
 // hasSkillTool reports whether the packed tool set contains the Skill meta-tool.
@@ -64,11 +65,14 @@ func TestAssembleVisibleSkill(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = pg.SetAgentSkillVisibility(ag.ID, orig) })
 
-	// before: skill not visible → no Skill meta-tool
-	extra, _, cleanup := agent.ToolAugment(context.Background(), "planner")
+	// before: skill not visible → no Skill meta-tool, and no skill index
+	extra, def, cleanup := agent.ToolAugment(context.Background(), "planner")
 	cleanup()
 	if hasSkillTool(extra) {
 		t.Fatalf("expected no Skill meta-tool before the skill is made visible")
+	}
+	if def.SkillIndex != "" {
+		t.Fatalf("expected empty skill index before the skill is made visible, got %q", def.SkillIndex)
 	}
 
 	// make the skill visible to planner
@@ -77,11 +81,15 @@ func TestAssembleVisibleSkill(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = pg.ToggleSkillVisibility(ag.ID, skillName, false) })
 
-	// after: the Skill meta-tool is packed in
-	extra, _, cleanup = agent.ToolAugment(context.Background(), "planner")
+	// after: the Skill meta-tool is packed in, and the names-only index is filled
+	// so the system prompt can tell the agent to invoke the skill before hunting.
+	extra, def, cleanup = agent.ToolAugment(context.Background(), "planner")
 	defer cleanup()
 	if !hasSkillTool(extra) {
 		t.Fatalf("expected the Skill meta-tool after making the skill visible")
+	}
+	if !strings.Contains(def.SkillIndex, skillName) {
+		t.Fatalf("expected skill index to list %q, got %q", skillName, def.SkillIndex)
 	}
 
 	// AugmentTools appends extra to base without filtering base
