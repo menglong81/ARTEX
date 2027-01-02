@@ -1357,12 +1357,16 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 // must NOT be stuffed into the asset graph via upsert_asset.
 // factItem 是 record_fact 批量/单条的一条事实。
 type factItem struct {
-	Summary    string            `json:"summary"`
-	Detail     string            `json:"detail"`
-	Evidence   string            `json:"evidence"`   // 一行关键证据（命令+关键输出行），支撑结论、便于事后核对
-	Confidence string            `json:"confidence"` // observed（直接看到）| inferred（据现象推断）
-	IntentID   json.RawMessage   `json:"intent_id"`
-	AssetIDs   []json.RawMessage `json:"asset_ids"`
+	Summary    string `json:"summary"`
+	Detail     string `json:"detail"`
+	Evidence   string `json:"evidence"`   // 一行关键证据（命令+关键输出行），支撑结论、便于事后核对
+	Confidence string `json:"confidence"` // observed（直接看到）| inferred（据现象推断）
+	// Source marks deterministic ingest provenance (e.g. tool_output). The
+	// scanner/bbot parsers set it; record_fact's model-facing schema does not
+	// expose it yet, and recordOneFact simply ignores it when building payload.
+	Source   string            `json:"source,omitempty"`
+	IntentID json.RawMessage   `json:"intent_id"`
+	AssetIDs []json.RawMessage `json:"asset_ids"`
 }
 
 // recordOneFact 写一条 fact 节点并连到意图（intent→yields→fact）。defaultIntent 为

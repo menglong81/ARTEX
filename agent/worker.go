@@ -342,7 +342,7 @@ func workerSystem(proxyAddr, caCert, dataDir, runDir string, intranet bool) stri
 	if intranet {
 		tail = workerIntranetTail
 	}
-	return body + workerFootholdBlock() + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir) + tail
+	return body + workerFootholdBlock() + workerTrafficBlock(caCert != "") + workerReconBlock() + workerArtifactSpec(runDir) + tail
 }
 
 // renderIntentTask formats the claimed intent for the worker's launch USER message:

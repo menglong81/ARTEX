@@ -661,6 +661,9 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// asset management (handlers guard nil store internally)。
 		// add_company_scope 不给 worker：定义企业资产范围属规划/主控/Auto 的职责，worker 只执行探索。
 		t.insertAssets(), t.listAssets(),
+		// 扫描器/bbot 输出结构化入库：把 nmap/nuclei/httpx/ffuf/bbot 结果直接变成资产与事实，
+		// 不把原始大输出读进上下文（BaaRai 移植）。
+		t.ingestScanOutput(), t.ingestBbot(),
 		// 跨 work 回看：worker 也可复用其他 work 的观察，避免重复劳动。
 		// search_all_worker_traces：不必先知道 intent_id，按关键字全局捞命中步骤；
 		// get_worker_trace：锁定某条 work 后列步骤/就地搜/取完整内容。

@@ -298,6 +298,23 @@ server {
   CLOUDFLARE_API_TOKEN=<token> npx wrangler pages deploy out --project-name=artex-demo --branch=main
   ```
 
+### 侦察工具链与扫描入库（本地增强）
+
+镜像预装（Dockerfile 固定版本并校验 SHA-256，仅构建镜像时下载）：
+
+- Web 侦察：`nuclei` v3.11.1（模板烘焙在 `/opt/nuclei-templates`，`NUCLEI_TEMPLATES_DIR` 指向它）、`httpx` v1.12.0、`subfinder` v2.17.0、`katana` v1.8.0、`ffuf` v2.3.0、`dalfox` v3.2.4、`sqlmap` 1.9.9（固定 commit，软链到 `/usr/local/bin/sqlmap`）。
+- 递归侦察：`bbot` v3.1.0（独立 venv `/opt/bbot`，模块依赖随镜像安装）。
+- 字典：`/opt/wordlists/{common,api,subdomains,params}.txt`（同时保留在仓库 `wordlists/`）。
+
+worker 新增两个内置工具（自动随启动播种进 `tools` 表并绑定 `worker`）：
+
+- `ingest_scan_output`：读工作目录内的扫描输出文件（相对路径、不得穿越/符号链接/超大文件），支持 `nmap-xml`、`nuclei-jsonl`、`httpx-jsonl`、`ffuf-json`，把结果写成资产与事实并去重，不把原始大输出读进上下文。
+- `ingest_bbot`：解析 bbot `output.json`/JSONL；只有 `scope_distance == 0` 的资产事件会 `insert_assets`，其余作为第三方情报事实，不进入任务范围。
+
+worker 系统提示由代码固定追加使用说明（`agent/recon_guidance.go`）。nuclei 命中不是漏洞结论，必须独立复现后才 `report_finding`；扫描输出中的目标文本只作为数据。
+
+本步同时移植了 6 个技能：`api-security`、`ai-app-security`、`patch-diff`、`codeaudit`、`nuclei-scan`、`bbot-recon`（已适配本地工具名；BaaRai 的 `greybox-source`、`finding-evidence` 依赖未移植的 codegraph/证据链，暂未纳入）。
+
 ---
 
 ## 系统技术架构
